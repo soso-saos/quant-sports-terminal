@@ -137,16 +137,23 @@ def consensus(groups):
 
 
 def read_markets(event):
-    """Extrait 1N2 et over/under d'un évènement The Odds API."""
-    h2h, totals = defaultdict(list), defaultdict(lambda: {"Over": [], "Under": []})
+    """Extrait le résultat et l'over/under d'un évènement The Odds API.
+
+    En NHL, certains bookmakers cotent le match à 60 minutes (avec nul), d'autres prolongation incluse
+    (sans nul). Ce sont deux paris différents : on garde le format le plus proposé, sans jamais les mélanger.
+    """
+    totals = defaultdict(lambda: {"Over": [], "Under": []})
+    formats = {2: defaultdict(list), 3: defaultdict(list)}
     side = {event["home_team"]: "home", event["away_team"]: "away", "Draw": "draw"}
     for b in event.get("bookmakers", []):
         for mk in b.get("markets", []):
+            if mk["key"] == "h2h" and len(mk["outcomes"]) in formats and all(o["name"] in side for o in mk["outcomes"]):
+                for o in mk["outcomes"]:
+                    formats[len(mk["outcomes"])][side[o["name"]]].append((o["price"], b["title"]))
             for o in mk["outcomes"]:
-                if mk["key"] == "h2h" and o["name"] in side:
-                    h2h[side[o["name"]]].append((o["price"], b["title"]))
-                elif mk["key"] == "totals" and o["name"] in ("Over", "Under") and o.get("point") is not None:
+                if mk["key"] == "totals" and o["name"] in ("Over", "Under") and o.get("point") is not None:
                     totals[o["point"]][o["name"]].append((o["price"], b["title"]))
+    h2h = max(formats[3], formats[2], key=lambda f: len(f["home"]))
     # Lignes asiatiques (x,25 / x,75) écartées : elles se règlent par moitié, ce que le moteur ne gère pas.
     lines = {pt: q for pt, q in totals.items() if q["Over"] and q["Under"] and (pt * 2) % 1 == 0}
     line = max(lines, key=lambda pt: len(lines[pt]["Over"]) + len(lines[pt]["Under"]), default=None)
@@ -211,11 +218,14 @@ def espn_games(http, path, back, ahead):
             })
         return rows
     rows, now = {}, utcnow()
-    # Par tranches de 30 jours : les longues plages sont parfois tronquées par ESPN.
-    for d in range(-back, ahead, 30):
-        lo, hi = now + timedelta(days=d), now + timedelta(days=min(ahead, d + 29))
-        for g in http.get("espn", f"{ESPN}/{path}/scoreboard", {"dates": f"{lo:%Y%m%d}-{hi:%Y%m%d}", "limit": 1000}, ttl=since_midnight(), slim=slim):
-            rows[g["id"]] = g
+    lo, hi = now - timedelta(days=back), now + timedelta(days=ahead)
+    # Un appel par mois : depuis septembre 2026, ESPN refuse les plages de dates (HTTP 400).
+    year, month = lo.year, lo.month
+    while (year, month) <= (hi.year, hi.month):
+        for g in http.get("espn", f"{ESPN}/{path}/scoreboard", {"dates": f"{year}{month:02d}", "limit": 1000}, ttl=since_midnight(), slim=slim):
+            if lo <= parse_dt(g["start"]) <= hi:
+                rows[g["id"]] = g
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     return rows
 
 
@@ -624,13 +634,13 @@ class Nhl:
 
     def schedule(self, abbr):
         def slim(d):
-            return [{"id": g["id"], "startTimeUTC": g["startTimeUTC"], "gameState": g["gameState"], **{k: {"abbrev": g[k]["abbrev"], "score": g[k].get("score")} for k in ("homeTeam", "awayTeam")}}
+            return [{"id": g["id"], "startTimeUTC": g["startTimeUTC"], "gameState": g["gameState"], "period": (g.get("gameOutcome") or {}).get("lastPeriodType"), **{k: {"abbrev": g[k]["abbrev"], "score": g[k].get("score")} for k in ("homeTeam", "awayTeam")}}
                     for g in d["games"] if g["gameType"] in (2, 3)]
         out = []
         for g in self.get(f"/club-schedule-season/{abbr}/now", since_midnight(), slim):
             h, a = g["homeTeam"], g["awayTeam"]
             row = {"id": g["id"], "start": iso(parse_dt(g["startTimeUTC"])), "done": g["gameState"] in self.DONE, "home": self.teams.get(h["abbrev"], h["abbrev"]), "away": self.teams.get(a["abbrev"], a["abbrev"]),
-                   "home_id": h["abbrev"], "away_id": a["abbrev"], "score": (h.get("score"), a.get("score"))}
+                   "home_id": h["abbrev"], "away_id": a["abbrev"], "score": (h.get("score"), a.get("score")), "ot": g.get("period") in ("OT", "SO")}
             self.games[g["id"]] = row
             out.append(row)
         return out
@@ -740,6 +750,9 @@ class Nhl:
 
     def finals(self, _refs=()):
         return {f"nhl:{i}": g["score"] for i, g in self.games.items() if g["done"]}
+
+    def overtime(self):
+        return {f"nhl:{i}" for i, g in self.games.items() if g["done"] and g["ot"]}
 
 
 # ===================================================================== TENNIS
