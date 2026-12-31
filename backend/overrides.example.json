@@ -1,0 +1,7 @@
+{
+  "goalies": { "BOS": "Nom du gardien confirmé" },
+  "injuries": [
+    { "sport": "nba", "player": "Nom Du Joueur", "status": "out", "note": "Forfait annoncé ce matin" }
+  ],
+  "aliases": { "Nom chez The Odds API": "Nom chez API-Football" }
+}

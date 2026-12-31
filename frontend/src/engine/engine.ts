@@ -1,0 +1,362 @@
+import type { Analysis, Factor, Game, Kind, Match, Params, Pick, Player, Quote, Side, SideKey } from './types.ts'
+import { clamp, mean, phi, poissonPmf, sd, weighted } from './math.ts'
+import { matchDist } from './tennis.ts'
+
+export const DEFAULT_PARAMS: Params = { modelWeight: 0.5, recentWeight: 0.6, fatigue: true, absences: true }
+
+/** Moyennes de référence des ligues. À recalibrer chaque saison avec `run_daily.py --evaluate`. */
+export const LG = {
+  foot: { xg: 1.38, home: 1.11, away: 0.9, rho: -0.08 },
+  tennis: { ATP: 0.64, WTA: 0.565, surface: { hard: 0.005, clay: -0.02, grass: 0.025 } },
+  nba: { ortg: 114.5, pace: 99.5, efg: 0.545, hca: 1.1, sdMargin: 12.4, sdTotal: 17.8 },
+  nhl: { goals: 3.05, shots: 29, sv: 0.897, pp: 0.21, pk: 0.79, home: 1.04, away: 0.96 },
+}
+
+const STATUS_WEIGHT = { ok: 0, doubt: 0.5, out: 1 }
+const OTHER: Record<SideKey, SideKey> = { home: 'away', away: 'home' }
+
+/** Forme pondérée d'une métrique, en ignorant les matchs où elle manque. */
+export function form(side: Side, key: keyof Game, recent: number, fallback: number): number {
+  const xs = side.form.map((g) => g[key]).filter((x): x is number => typeof x === 'number')
+  const v = weighted(xs, recent)
+  return Number.isNaN(v) ? fallback : v
+}
+
+/** Régression vers la moyenne : moins il y a de matchs, plus on ramène l'équipe vers la ligue. */
+const shrink = (value: number, avg: number, n: number) => avg + (value - avg) * (n / (n + 5))
+
+function absence(players: Player[], on: boolean) {
+  let att = 0
+  let def = 0
+  if (on) for (const p of players) {
+    att += STATUS_WEIGHT[p.status] * p.impact.att
+    def += STATUS_WEIGHT[p.status] * p.impact.def
+  }
+  return { att, def }
+}
+
+export interface Projection {
+  probs: { home: number; draw: number; away: number }
+  expected: { home: number; away: number; unit: string }
+  /** P(total > ligne), les remboursements sur ligne entière étant exclus */
+  over: (line: number) => number
+  /** Multiplicateur appliqué à la moyenne des joueurs de chaque camp */
+  propScale: Record<SideKey, number>
+  factors: Factor[]
+}
+
+const pct = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(1).replace('.', ',')} %`
+const pts = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(x).toFixed(1).replace('.', ',')} pts/100`
+
+function overFromDist(dist: number[], line: number): number {
+  let over = 0
+  let push = 0
+  dist.forEach((p, t) => { if (t > line) over += p; else if (t === line) push += p })
+  return over / (1 - push)
+}
+
+/* ------------------------------------------------------------------ FOOTBALL */
+function projectFoot(m: Match, k: Params): Projection {
+  const L = LG.foot
+  const factors: Factor[] = []
+  const strength = (s: Side) => {
+    const n = s.form.length
+    const att = 0.8 * form(s, 'xgf', k.recentWeight, L.xg) + 0.2 * form(s, 'gf', k.recentWeight, L.xg)
+    const def = 0.8 * form(s, 'xga', k.recentWeight, L.xg) + 0.2 * form(s, 'ga', k.recentWeight, L.xg)
+    return { att: shrink(att, L.xg, n) / L.xg, def: shrink(def, L.xg, n) / L.xg }
+  }
+  const s = { home: strength(m.home), away: strength(m.away) }
+  const mul = { home: L.home, away: L.away }
+  const lam = { home: 0, away: 0 }
+  for (const side of ['home', 'away'] as SideKey[]) lam[side] = L.xg * s[side].att * s[OTHER[side]].def * mul[side]
+
+  for (const side of ['home', 'away'] as SideKey[]) {
+    const opp = OTHER[side]
+    const abs = absence(m[side].players, k.absences)
+    if (abs.att > 0) { lam[side] *= 1 - abs.att; factors.push({ side, label: 'Absences offensives', effect: `${pct(-abs.att)} xG`, good: false }) }
+    if (abs.def > 0) { lam[opp] *= 1 + abs.def; factors.push({ side, label: 'Absences défensives', effect: `${pct(abs.def)} xG concédés`, good: false }) }
+    if (k.fatigue && m[side].ctx.restDays <= 3) {
+      lam[side] *= 0.96; lam[opp] *= 1.03
+      factors.push({ side, label: `Repos court (${m[side].ctx.restDays} j)`, effect: '−4,0 % xG', good: false })
+    }
+    if (k.fatigue && m[side].ctx.travelKm > 1500) {
+      lam[side] *= 0.98
+      factors.push({ side, label: `Déplacement ${Math.round(m[side].ctx.travelKm)} km`, effect: '−2,0 % xG', good: false })
+    }
+  }
+
+  const N = 10
+  const ph = poissonPmf(lam.home, N)
+  const pa = poissonPmf(lam.away, N)
+  // Correction de Dixon-Coles : la loi de Poisson sous-estime les 0-0 et 1-1.
+  const tau = (h: number, a: number) =>
+    h === 0 && a === 0 ? 1 - lam.home * lam.away * L.rho
+      : h === 0 && a === 1 ? 1 + lam.home * L.rho
+        : h === 1 && a === 0 ? 1 + lam.away * L.rho
+          : h === 1 && a === 1 ? 1 - L.rho : 1
+  const totals = Array(2 * N + 1).fill(0)
+  let home = 0, draw = 0, away = 0
+  for (let h = 0; h <= N; h++) for (let a = 0; a <= N; a++) {
+    const p = ph[h] * pa[a] * tau(h, a)
+    totals[h + a] += p
+    if (h > a) home += p; else if (h < a) away += p; else draw += p
+  }
+  const z = home + draw + away
+  const dist = totals.map((x: number) => x / z)
+  return {
+    probs: { home: home / z, draw: draw / z, away: away / z },
+    expected: { ...lam, unit: 'xG' },
+    over: (line) => overFromDist(dist, line),
+    propScale: { home: 1 + 0.5 * (lam.home / L.xg - 1), away: 1 + 0.5 * (lam.away / L.xg - 1) },
+    factors,
+  }
+}
+
+/* -------------------------------------------------------------------- TENNIS */
+function projectTennis(m: Match, k: Params): Projection {
+  const base = LG.tennis[m.tour ?? 'ATP']
+  const surf = LG.tennis.surface[m.surface ?? 'hard']
+  const factors: Factor[] = []
+  const stat = (s: Side) => {
+    const n = s.form.length
+    const games = s.form.filter((g) => g.fi !== undefined)
+    const serve = games.map((g) => g.fi! * g.fsw! + (1 - g.fi!) * g.ssw!)
+    const raw = weighted(serve, k.recentWeight)
+    const spw = Number.isNaN(raw) ? base : raw
+    const rpw = form(s, 'rpw', k.recentWeight, 1 - base)
+    const bps = form(s, 'bps', k.recentWeight, spw - 0.02)
+    return { spw: shrink(spw, base, n), rpw: shrink(rpw, 1 - base, n), clutch: 0.05 * (bps - (spw - 0.02)) }
+  }
+  const st = { home: stat(m.home), away: stat(m.away) }
+  const p = { home: 0, away: 0 }
+  for (const side of ['home', 'away'] as SideKey[]) {
+    const me = m[side]
+    const aff = 0.1 * (me.surfaceAff ?? 0)
+    p[side] = base + surf + (st[side].spw - base) - (st[OTHER[side]].rpw - (1 - base)) + st[side].clutch + aff
+    if (Math.abs(aff) >= 0.003) factors.push({ side, label: 'Affinité surface', effect: `${pct(aff)} pts au service`, good: aff > 0 })
+    if (k.fatigue) {
+      const long = me.ctx.longMatches ?? 0
+      let f = 0.006 * long
+      if (me.ctx.restDays <= 1 && long > 0) f += 0.004
+      if (me.ctx.travelKm > 5000) f += 0.005
+      if (f > 0) { p[side] -= f; factors.push({ side, label: `Fatigue (${long} match${long > 1 ? 's' : ''} au set décisif sur 7 j)`, effect: `${pct(-f)} pts au service`, good: false }) }
+    }
+    const abs = absence(me.players, k.absences)
+    if (abs.att > 0) { p[side] -= abs.att; factors.push({ side, label: 'Gêne physique', effect: `${pct(-abs.att)} pts au service`, good: false }) }
+  }
+  const pa = clamp(p.home, 0.4, 0.85)
+  const pb = clamp(p.away, 0.4, 0.85)
+  const { pWin, games } = matchDist(pa, pb, m.bestOf ?? 3)
+  const ace = { hard: 1, clay: 0.75, grass: 1.2 }[m.surface ?? 'hard']
+  return {
+    probs: { home: pWin, draw: 0, away: 1 - pWin },
+    expected: { home: pa * 100, away: pb * 100, unit: '% pts gagnés au service' },
+    over: (line) => overFromDist(games, line),
+    propScale: { home: ace, away: ace },
+    factors,
+  }
+}
+
+/* ----------------------------------------------------------------------- NBA */
+function projectNba(m: Match, k: Params): Projection {
+  const L = LG.nba
+  const factors: Factor[] = []
+  const rate = (s: Side) => {
+    const n = s.form.length
+    const o = 0.85 * form(s, 'ortg', k.recentWeight, L.ortg) + 0.15 * (L.ortg + (form(s, 'efg', k.recentWeight, L.efg) - L.efg) * 170)
+    return {
+      o: shrink(o, L.ortg, n), d: shrink(form(s, 'drtg', k.recentWeight, L.ortg), L.ortg, n),
+      pace: form(s, 'pace', k.recentWeight, L.pace),
+    }
+  }
+  const r = { home: rate(m.home), away: rate(m.away) }
+  const lost = { home: 0, away: 0 }
+  for (const side of ['home', 'away'] as SideKey[]) {
+    const c = m[side].ctx
+    const abs = absence(m[side].players, k.absences)
+    lost[side] = abs.att
+    if (abs.att + abs.def > 0) {
+      r[side].o -= abs.att; r[side].d += abs.def
+      factors.push({ side, label: 'Joueurs absents / incertains', effect: pts(-(abs.att + abs.def)), good: false })
+    }
+    if (!k.fatigue) continue
+    if (c.b2b) { r[side].o -= 1.3; r[side].d += 0.9; factors.push({ side, label: 'Back-to-back', effect: pts(-2.2), good: false }) }
+    else if (c.games7d >= 4) { r[side].o -= 0.6; r[side].d += 0.4; factors.push({ side, label: `${c.games7d} matchs en 7 jours`, effect: pts(-1), good: false }) }
+    if (c.travelKm > 2000) { r[side].o -= 0.5; factors.push({ side, label: `Déplacement ${Math.round(c.travelKm)} km`, effect: pts(-0.5), good: false }) }
+  }
+  const pace = (r.home.pace * r.away.pace) / L.pace
+  const ph = ((r.home.o + r.away.d - L.ortg + L.hca) * pace) / 100
+  const pa = ((r.away.o + r.home.d - L.ortg - L.hca) * pace) / 100
+  const win = phi((ph - pa) / L.sdMargin)
+  const scale = (side: SideKey) =>
+    (pace / r[side].pace) * (1 + (0.5 * (r[OTHER[side]].d - L.ortg)) / L.ortg) * (1 + Math.min(0.06, 0.012 * lost[side])) * (k.fatigue && m[side].ctx.b2b ? 0.98 : 1)
+  return {
+    probs: { home: win, draw: 0, away: 1 - win },
+    expected: { home: ph, away: pa, unit: 'pts' },
+    over: (line) => 1 - phi((line - ph - pa) / L.sdTotal),
+    propScale: { home: scale('home'), away: scale('away') },
+    factors,
+  }
+}
+
+/* ----------------------------------------------------------------------- NHL */
+function projectNhl(m: Match, k: Params): Projection {
+  const L = LG.nhl
+  const factors: Factor[] = []
+  const strength = (s: Side) => {
+    const n = s.form.length
+    const poss = 0.6 * form(s, 'cf', k.recentWeight, 0.5) + 0.4 * form(s, 'ff', k.recentWeight, 0.5) - 0.5
+    const att = 0.55 * (form(s, 'sf', k.recentWeight, L.shots) / L.shots) + 0.45 * (form(s, 'gf', k.recentWeight, L.goals) / L.goals)
+    const def = 0.55 * (form(s, 'sa', k.recentWeight, L.shots) / L.shots) + 0.45 * (form(s, 'ga', k.recentWeight, L.goals) / L.goals)
+    return { att: shrink(att, 1, n) * (1 + 0.6 * poss), def: shrink(def, 1, n) * (1 - 0.6 * poss) }
+  }
+  const s = { home: strength(m.home), away: strength(m.away) }
+  const mul = { home: L.home, away: L.away }
+  const lam = { home: 0, away: 0 }
+  for (const side of ['home', 'away'] as SideKey[]) {
+    const opp = OTHER[side]
+    const sv = m[opp].goalie?.svPct ?? L.sv
+    const goalie = 1 + 0.5 * ((1 - sv) / (1 - L.sv) - 1)
+    const special = 0.9 * ((m[side].pp ?? L.pp) - L.pp + (L.pk - (m[opp].pk ?? L.pk)))
+    lam[side] = L.goals * s[side].att * s[opp].def * mul[side] * goalie + special
+    if (Math.abs(goalie - 1) >= 0.02) factors.push({ side: opp, label: `Gardien ${m[opp].goalie!.name}${m[opp].goalie!.confirmed ? '' : ' (non confirmé)'}`, effect: `${pct(goalie - 1)} buts concédés`, good: goalie < 1 })
+  }
+  for (const side of ['home', 'away'] as SideKey[]) {
+    const opp = OTHER[side]
+    const abs = absence(m[side].players, k.absences)
+    if (abs.att + abs.def > 0) {
+      lam[side] *= 1 - abs.att; lam[opp] *= 1 + abs.def
+      factors.push({ side, label: 'Absences', effect: `${pct(-abs.att)} buts`, good: false })
+    }
+    if (k.fatigue && m[side].ctx.b2b) { lam[side] *= 0.96; lam[opp] *= 1.04; factors.push({ side, label: 'Back-to-back', effect: '−4,0 % buts', good: false }) }
+    if (k.fatigue && m[side].ctx.travelKm > 2000) { lam[side] *= 0.985; factors.push({ side, label: `Déplacement ${Math.round(m[side].ctx.travelKm)} km`, effect: '−1,5 % buts', good: false }) }
+  }
+  lam.home = Math.max(0.8, lam.home); lam.away = Math.max(0.8, lam.away)
+  const N = 14
+  const ph = poissonPmf(lam.home, N)
+  const pa = poissonPmf(lam.away, N)
+  const totals = Array(2 * N + 2).fill(0)
+  let home = 0, away = 0, tie = 0
+  for (let h = 0; h <= N; h++) for (let a = 0; a <= N; a++) {
+    const p = ph[h] * pa[a]
+    if (h === a) { tie += p; totals[h + a + 1] += p } else { totals[h + a] += p; if (h > a) home += p; else away += p }
+  }
+  const z = home + away + tie
+  // La cote « moneyline » NHL inclut prolongation et tirs au but, quasi pile ou face.
+  const ot = clamp(0.5 + 0.05 * (lam.home - lam.away), 0.4, 0.6)
+  const win = (home + tie * ot) / z
+  const dist = totals.map((x: number) => x / z)
+  return {
+    probs: { home: win, draw: 0, away: 1 - win },
+    expected: { ...lam, unit: 'buts' },
+    over: (line) => overFromDist(dist, line),
+    propScale: { home: 1 + 0.5 * (lam.home / L.goals - 1), away: 1 + 0.5 * (lam.away / L.goals - 1) },
+    factors,
+  }
+}
+
+export function project(m: Match, k: Params): Projection {
+  return { foot: projectFoot, tennis: projectTennis, nba: projectNba, nhl: projectNhl }[m.sport](m, k)
+}
+
+/** Moyenne projetée et P(over) d'une ligne joueur. Poisson sous 10, loi normale au-delà. */
+export function projectProp(logs: number[], line: number, scale: number, recent: number) {
+  const mu = Math.max(0.05, weighted(logs, recent) * scale)
+  if (mu < 10) {
+    const pmf = poissonPmf(mu, 40)
+    return { mu, over: overFromDist(pmf, line) }
+  }
+  const sigma = Math.max(0.22 * mu, sd(logs))
+  return { mu, over: 1 - phi((line - mu) / sigma) }
+}
+
+/* -------------------------------------------------------- VALUE ET CONFIANCE */
+
+/** Retire la marge du bookmaker : probabilités implicites ramenées à une somme de 1. */
+export function noVig(quotes: (Quote | undefined)[]): number[] {
+  if (quotes.every((q) => q?.fair !== undefined)) return quotes.map((q) => q!.fair!)
+  const inv = quotes.map((q) => (q ? 1 / q.odds : 0))
+  const known = inv.filter((x) => x > 0)
+  const sum = known.length === 1 ? Math.max(1.06, known[0] * 1.06) : known.reduce((a, b) => a + b, 0)
+  return inv.map((x) => (known.length === 1 ? x / 1.06 : x / sum))
+}
+
+/** Stabilité de la forme : écart entre les 5 derniers matchs et les 10 précédents. */
+function formReliability(m: Match): number {
+  const key: keyof Game = { foot: 'xgf', tennis: 'fsw', nba: 'ortg', nhl: 'sf' }[m.sport] as keyof Game
+  const scale = { foot: 0.6, tennis: 0.12, nba: 0.08, nhl: 0.25 }[m.sport]
+  const one = (s: Side) => {
+    const xs = s.form.map((g) => g[key]).filter((x): x is number => typeof x === 'number')
+    if (xs.length < 6) return 0.3
+    const old = mean(xs.slice(5, 15))
+    const drift = Math.min(1, Math.abs(mean(xs.slice(0, 5)) / old - 1) / scale)
+    return 0.5 * Math.min(1, xs.length / 15) + 0.5 * (1 - drift)
+  }
+  return (one(m.home) + one(m.away)) / 2
+}
+
+const VALUE_WARN = 0.12
+const STAT_LABEL: Record<string, string> = {
+  points: 'points', rebounds: 'rebonds', assists: 'passes', shots: 'tirs', sot: 'tirs cadrés', goals: 'buts', sog: 'tirs cadrés', aces: 'aces',
+}
+export const statLabel = (s: string) => STAT_LABEL[s] ?? s
+const TOTAL_UNIT = { foot: 'buts', tennis: 'jeux', nba: 'points', nhl: 'buts' }
+
+export function evaluate(m: Match, k: Params): Analysis {
+  const pj = project(m, k)
+  const picks: Pick[] = []
+  const formRel = formReliability(m)
+  let penalty = 0
+  for (const s of [m.home, m.away]) {
+    penalty += 3 * s.players.filter((p) => p.status === 'doubt').length
+    if (m.sport === 'nhl' && !s.goalie?.confirmed) penalty += 3
+  }
+  penalty = Math.min(12, penalty)
+
+  const add = (kind: Kind, id: string, label: string, detail: string, q: Quote | undefined, pModel: number, pMarket: number, rel: number, pen: number, player?: string) => {
+    if (!q) return
+    const p = k.modelWeight * pModel + (1 - k.modelWeight) * pMarket
+    const ev = p * q.odds - 1
+    const agreement = 1 - Math.min(1, Math.abs(pModel - pMarket) / 0.2)
+    const confidence = clamp(100 * (0.55 * p + 0.25 * rel + 0.2 * agreement) - pen, 0, 99)
+    picks.push({
+      id: `${m.id}:${id}`, matchId: m.id, kind, label, detail, odds: q.odds, book: q.book, history: q.history, player,
+      pImplied: 1 / q.odds, pMarket, pModel, p, ev, confidence,
+      parts: { prob: 55 * p, reliability: 25 * rel, agreement: 20 * agreement, penalty: pen },
+      suspect: ev > VALUE_WARN || Math.abs(pModel - pMarket) > 0.15,
+    })
+  }
+
+  const three = m.sport === 'foot'
+  const keys = three ? (['home', 'draw', 'away'] as const) : (['home', 'away'] as const)
+  const mk = noVig(keys.map((x) => m.h2h[x]))
+  const winLabel = three ? 'Résultat 1N2' : m.sport === 'tennis' ? 'Vainqueur' : 'Vainqueur (prol. incluse)'
+  keys.forEach((x, i) => add('1N2', x, x === 'draw' ? 'Match nul' : m[x].name, winLabel, m.h2h[x], pj.probs[x], mk[i], formRel, penalty))
+
+  if (m.totals) {
+    const { line, over, under } = m.totals
+    const po = pj.over(line)
+    const [mo, mu] = noVig([over, under])
+    const l = String(line).replace('.', ',')
+    add('OU', 'over', `Plus de ${l}`, `Total ${TOTAL_UNIT[m.sport]}`, over, po, mo, formRel, penalty)
+    add('OU', 'under', `Moins de ${l}`, `Total ${TOTAL_UNIT[m.sport]}`, under, 1 - po, mu, formRel, penalty)
+  }
+
+  for (const pr of m.props) {
+    const player = m[pr.side].players.find((p) => p.name === pr.player)
+    const logs = player?.logs[pr.stat]
+    if (!player || !logs?.length || player.status === 'out') continue
+    const { over: po } = projectProp(logs, pr.line, pj.propScale[pr.side], k.recentWeight)
+    const [mo, mu] = noVig([pr.over, pr.under])
+    const cv = sd(logs) / Math.max(0.5, mean(logs))
+    const rel = 0.5 * Math.min(1, logs.length / 15) + 0.5 * (1 - Math.min(1, cv))
+    const pen = Math.min(20, penalty + (player.status === 'doubt' ? 10 : 0))
+    const l = String(pr.line).replace('.', ',')
+    const id = `${pr.side}:${pr.player}:${pr.stat}`
+    add('PROP', `${id}:over`, `${pr.player}, plus de ${l}`, `Joueur · ${statLabel(pr.stat)}`, pr.over, po, mo, rel, pen, pr.player)
+    add('PROP', `${id}:under`, `${pr.player}, moins de ${l}`, `Joueur · ${statLabel(pr.stat)}`, pr.under, 1 - po, mu, rel, pen, pr.player)
+  }
+
+  picks.sort((a, b) => b.ev - a.ev)
+  return { probs: pj.probs, expected: pj.expected, factors: pj.factors, picks }
+}

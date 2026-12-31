@@ -1,0 +1,39 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --color-bg: #0b0e14;
+  --color-card: #151a23;
+  --color-raise: #1c2330;
+  --color-line: #262d3d;
+  --color-ink: #e6eaf2;
+  --color-mute: #929cb3;
+  --color-up: #00e676;
+  --color-down: #ff3d57;
+  --color-info: #2979ff;
+  --color-info-ink: #7fb0ff;
+  --color-away: #d07a1c;
+  --color-draw: #7c869d;
+}
+
+@layer base {
+  html { color-scheme: dark; background: var(--color-bg); }
+  body { margin: 0; background: var(--color-bg); color: var(--color-ink); font: 14px/1.45 var(--font-sans); overflow-x: clip; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--color-info); outline-offset: 2px; }
+  ::selection { background: #2979ff66; }
+  * { scrollbar-color: #323b4f transparent; scrollbar-width: thin; }
+}
+
+@utility num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+input[type='range'] { appearance: none; width: 100%; height: 28px; background: transparent; cursor: pointer; }
+input[type='range']::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--color-info) var(--fill, 50%), var(--color-line) var(--fill, 50%)); }
+input[type='range']::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--color-info) var(--fill, 50%), var(--color-line) var(--fill, 50%)); }
+input[type='range']::-webkit-slider-thumb { appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--color-ink); border: 3px solid var(--color-info); }
+input[type='range']::-moz-range-thumb { width: 11px; height: 11px; border-radius: 50%; background: var(--color-ink); border: 3px solid var(--color-info); }
+
+@keyframes drawer-in { from { transform: translateX(32px); opacity: 0; } }
+.drawer { animation: drawer-in 0.16s ease-out; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
