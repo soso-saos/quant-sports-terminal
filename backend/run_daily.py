@@ -56,7 +56,7 @@ def read_overrides():
 def attach_odds(match, event, db):
     """Ajoute 1N2 et total, avec l'historique des relevés quotidiens."""
     h2h, totals = read_markets(event)
-    keys = ("home", "draw", "away") if match["sport"] == "foot" else ("home", "away")
+    keys = ("home", "draw", "away") if match["sport"] == "foot" or h2h.get("draw") else ("home", "away")
     if not all(h2h.get(k) for k in keys):
         return False
     match["h2h"] = {}
@@ -64,6 +64,8 @@ def attach_odds(match, event, db):
         q["history"] = db.snapshot(f"{match['id']}:{k}", q["odds"])
         match["h2h"][k] = q
     if totals:
+        if match["sport"] == "nhl":
+            match["warnings"].append("Total de buts : vérifiez si votre bookmaker compte la prolongation. L'algo la compte.")
         line, sides = totals
         over, under = consensus([sides["Over"], sides["Under"]])
         over["history"] = db.snapshot(f"{match['id']}:over:{line}", over["odds"])
@@ -93,19 +95,22 @@ def record(match, picks, db):
         if p["kind"] == "PROP":
             continue
         side = p["id"].rsplit(":", 1)[1]
-        line = match["totals"]["line"] if p["kind"] == "OU" else None
+        # 60 = pari NHL à 60 minutes, réglé comme un nul si le match va en prolongation.
+        line = match["totals"]["line"] if p["kind"] == "OU" else 60 if match["sport"] == "nhl" and match["h2h"].get("draw") else None
         signal = int(p["ev"] >= 0.02 and p["confidence"] >= 45 and not p["suspect"])
         qid = f"{match['id']}:{side}" + (f":{line}" if line is not None else "")
         db.c.execute("INSERT OR IGNORE INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
                      (qid, match["ref"], match["sport"], match["start"], p["kind"], side, line, p["label"], p["odds"], p["p"], p["pModel"], p["pMarket"], p["ev"], p["confidence"], signal, qid))
 
 
-def settle(db, finals):
+def settle(db, finals, overtime=()):
     """Attribue gagné / perdu aux pronostics dont le match est terminé."""
     for pid, ref, sport, kind, side, line in db.c.execute("SELECT id, ref, sport, kind, side, line FROM picks WHERE won IS NULL").fetchall():
         if ref not in finals or None in finals[ref]:
             continue
         h, a = finals[ref]
+        if kind == "1N2" and line == 60 and ref in overtime:
+            h = a  # fini en prolongation : match nul pour un pari à 60 minutes
         if kind == "1N2":
             won = {"home": h > a, "draw": h == a, "away": h < a}[side]
         elif sport == "tennis" or h + a == line:  # total de jeux inconnu, ou mise remboursée
@@ -178,7 +183,7 @@ def collect(db, http, only, days):
         "tennis": lambda k: choose_source("tennis", env("API_TENNIS_KEY") and Tennis(http, env("API_TENNIS_KEY")), TmlTennis(http), k, errors),
     }
     pending = [r for (r,) in db.c.execute("SELECT DISTINCT ref FROM picks WHERE won IS NULL AND start < ?", (iso(utcnow()),))]
-    matches, finals, providers = [], {}, {}
+    matches, finals, overtime, providers = [], {}, set(), {}
     for sport, key, markets in plan:
         missed = 0
         try:
@@ -206,6 +211,8 @@ def collect(db, http, only, days):
     for sport, provider in providers.items():
         try:
             finals.update(provider.finals(pending))
+            if hasattr(provider, "overtime"):
+                overtime |= provider.overtime()
         except (ProviderError, KeyError, ValueError) as e:
             errors.append(f"{sport} : résultats passés non récupérés ({e})")
 
@@ -220,7 +227,7 @@ def collect(db, http, only, days):
             break
     for m in matches:
         m.pop("_key", None)
-    return sorted(matches, key=lambda m: m["start"]), errors, finals, odds
+    return sorted(matches, key=lambda m: m["start"]), errors, (finals, overtime), odds
 
 
 def assemble(sport, key, ev, provider, ov, db):
@@ -286,11 +293,11 @@ def main(argv=None, session=None, sleep=None):
     http.pause = {"apisports": float(env("API_SPORTS_PAUSE", "6.5"))}
 
     try:
-        matches, errors, finals, odds = collect(db, http, a.only, a.days)
+        matches, errors, results, odds = collect(db, http, a.only, a.days)
     except ProviderError as e:  # clé refusée ou The Odds API injoignable : rien à calculer
         log.error("%s", e)
         return 1
-    settle(db, finals)
+    settle(db, *results)
     ranked = []
     for m in matches:
         picks = engine.evaluate(m)["picks"]
