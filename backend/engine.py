@@ -14,7 +14,7 @@ LG = {
     "foot": {"xg": 1.38, "home": 1.11, "away": 0.9, "rho": -0.08},
     "tennis": {"ATP": 0.64, "WTA": 0.565, "surface": {"hard": 0.005, "clay": -0.02, "grass": 0.025}},
     "nba": {"ortg": 114.5, "pace": 99.5, "efg": 0.545, "hca": 1.1, "sdMargin": 12.4, "sdTotal": 17.8},
-    "nhl": {"goals": 3.05, "shots": 29, "sv": 0.897, "pp": 0.21, "pk": 0.79, "home": 1.04, "away": 0.96},
+    "nhl": {"goals": 3.05, "shots": 29, "sv": 0.897, "pp": 0.21, "pk": 0.79, "home": 1.028, "away": 0.972, "prior": 25, "tie": 1.4},
 }
 STATUS_WEIGHT = {"ok": 0.0, "doubt": 0.5, "out": 1.0}
 OTHER = {"home": "away", "away": "home"}
@@ -66,9 +66,9 @@ def over_from_dist(dist, line):
     return over / (1 - push)
 
 
-def shrink(value, avg, n):
+def shrink(value, avg, n, prior=5):
     """Régression vers la moyenne : peu de matchs = équipe ramenée vers la ligue."""
-    return avg + (value - avg) * (n / (n + 5))
+    return avg + (value - avg) * (n / (n + prior))
 
 
 def form(side, key, recent, fallback):
@@ -278,7 +278,9 @@ def project_nhl(m, k):
         poss = 0.6 * form(s, "cf", rw, 0.5) + 0.4 * form(s, "ff", rw, 0.5) - 0.5
         att = 0.55 * (form(s, "sf", rw, L["shots"]) / L["shots"]) + 0.45 * (form(s, "gf", rw, L["goals"]) / L["goals"])
         dfn = 0.55 * (form(s, "sa", rw, L["shots"]) / L["shots"]) + 0.45 * (form(s, "ga", rw, L["goals"]) / L["goals"])
-        return shrink(att, 1, n) * (1 + 0.6 * poss), shrink(dfn, 1, n) * (1 - 0.6 * poss)
+        # Avantage domicile et retour à la moyenne calés sur 610 matchs de la saison 2026-2027 :
+        # au hockey, 15 matchs de forme contiennent surtout du hasard.
+        return shrink(att, 1, n, L["prior"]) * (1 + 0.6 * poss), shrink(dfn, 1, n, L["prior"]) * (1 - 0.6 * poss)
 
     def val(side, key, default):
         v = side.get(key)
@@ -307,7 +309,8 @@ def project_nhl(m, k):
     totals, home, away, tie = [0.0] * (2 * N + 2), 0.0, 0.0, 0.0
     for h in range(N + 1):
         for a in range(N + 1):
-            p = ph[h] * pa[a]
+            # Les égalités à 60 minutes sont plus fréquentes que ne le prévoit Poisson (environ 22 % des matchs).
+            p = ph[h] * pa[a] * (L["tie"] if h == a else 1)
             totals[h + a + (h == a)] += p  # une égalité ajoute toujours un but en prolongation
             if h == a:
                 tie += p
@@ -318,8 +321,13 @@ def project_nhl(m, k):
     z = home + away + tie
     win = (home + tie * clamp(0.5 + 0.05 * (lam["home"] - lam["away"]), 0.4, 0.6)) / z
     dist = [x / z for x in totals]
+    # Pari à 60 minutes (avec nul) ou prolongation incluse, selon ce que cotent les bookmakers.
+    if m["h2h"].get("draw"):
+        probs = {"home": home / z, "draw": tie / z, "away": away / z}
+    else:
+        probs = {"home": win, "draw": 0.0, "away": 1 - win}
     return {
-        "probs": {"home": win, "draw": 0.0, "away": 1 - win}, "expected": lam,
+        "probs": probs, "expected": lam,
         "over": lambda line: over_from_dist(dist, line),
         "propScale": {s: 1 + 0.5 * (lam[s] / L["goals"] - 1) for s in SIDES},
     }
@@ -386,7 +394,7 @@ def evaluate(m, k=None):
             "suspect": ev > 0.12 or abs(p_model - p_market) > 0.15,
         })
 
-    keys = ("home", "draw", "away") if m["sport"] == "foot" else SIDES
+    keys = ("home", "draw", "away") if m["sport"] == "foot" or m["h2h"].get("draw") else SIDES
     for x, pm in zip(keys, no_vig([m["h2h"].get(x) for x in keys])):
         add("1N2", x, "Match nul" if x == "draw" else m[x]["name"], m["h2h"].get(x), pj["probs"][x], pm, rel_form, penalty)
 
