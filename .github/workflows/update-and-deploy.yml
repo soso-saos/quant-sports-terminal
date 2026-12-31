@@ -1,0 +1,108 @@
+name: Mise à jour et déploiement
+
+on:
+  schedule:
+    # 07:00 UTC, soit 08:00 à Paris en heure d'hiver et 09:00 en heure d'été.
+    - cron: '0 7 * * *'
+    # Pour garder 08:00 toute l'année, remplacer la ligne ci-dessus par ces deux lignes :
+    # - cron: '0 8 * * *'
+    #   timezone: 'Europe/Paris'
+  workflow_dispatch:
+
+# Un seul passage à la fois : deux robots ne doivent pas commiter la base en même temps.
+concurrency:
+  group: update-and-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    name: Collecte et compilation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write # commit de la base et de matches.json
+    outputs:
+      collecte: ${{ steps.collecte.outcome }}
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Installer les dépendances Python
+        run: pip install -r backend/requirements.txt
+
+      - name: Collecter les données et lancer l'algorithme
+        id: collecte
+        # En cas d'échec, on redéploie quand même le site avec les dernières données connues.
+        # Le job « bilan » signalera l'erreur.
+        continue-on-error: true
+        env:
+          THE_ODDS_API_KEY: ${{ secrets.THE_ODDS_API_KEY }}
+          API_SPORTS_KEY: ${{ secrets.API_SPORTS_KEY }}
+          API_TENNIS_KEY: ${{ secrets.API_TENNIS_KEY }}
+        run: python backend/run_daily.py
+
+      - name: Enregistrer la base et matches.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for f in backend/quant.sqlite3 frontend/public/data/matches.json; do
+            if [ -f "$f" ]; then git add "$f"; fi
+          done
+          if git diff --cached --quiet; then
+            echo "Aucune nouvelle donnée."
+            exit 0
+          fi
+          git commit -m "Données du $(TZ=Europe/Paris date +'%d/%m/%Y à %H:%M')"
+          git push || { git pull --rebase origin "$GITHUB_REF_NAME" && git push; }
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Compiler le site
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+      - name: Préparer la publication
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: frontend/dist
+
+  deploy:
+    name: Mise en ligne
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publier sur GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+  bilan:
+    name: Bilan de la collecte
+    needs: [update, deploy]
+    if: ${{ !cancelled() && needs.update.outputs.collecte == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Signaler l'échec
+        run: |
+          echo "::error::La collecte a échoué. Le site affiche les dernières données connues. Voir l'étape « Collecter les données »."
+          exit 1
