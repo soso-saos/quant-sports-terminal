@@ -9,7 +9,7 @@ export const LG = {
   foot: { xg: 1.38, home: 1.11, away: 0.9, rho: -0.08 },
   tennis: { ATP: 0.64, WTA: 0.565, surface: { hard: 0.005, clay: -0.02, grass: 0.025 } },
   nba: { ortg: 114.5, pace: 99.5, efg: 0.545, hca: 1.1, sdMargin: 12.4, sdTotal: 17.8 },
-  nhl: { goals: 3.05, shots: 29, sv: 0.897, pp: 0.21, pk: 0.79, home: 1.04, away: 0.96 },
+  nhl: { goals: 3.05, shots: 29, sv: 0.897, pp: 0.21, pk: 0.79, home: 1.028, away: 0.972, prior: 25, tie: 1.4 },
 }
 
 const STATUS_WEIGHT = { ok: 0, doubt: 0.5, out: 1 }
@@ -23,7 +23,7 @@ export function form(side: Side, key: keyof Game, recent: number, fallback: numb
 }
 
 /** Régression vers la moyenne : moins il y a de matchs, plus on ramène l'équipe vers la ligue. */
-const shrink = (value: number, avg: number, n: number) => avg + (value - avg) * (n / (n + 5))
+const shrink = (value: number, avg: number, n: number, prior = 5) => avg + (value - avg) * (n / (n + prior))
 
 function absence(players: Player[], on: boolean) {
   let att = 0
@@ -208,7 +208,9 @@ function projectNhl(m: Match, k: Params): Projection {
     const poss = 0.6 * form(s, 'cf', k.recentWeight, 0.5) + 0.4 * form(s, 'ff', k.recentWeight, 0.5) - 0.5
     const att = 0.55 * (form(s, 'sf', k.recentWeight, L.shots) / L.shots) + 0.45 * (form(s, 'gf', k.recentWeight, L.goals) / L.goals)
     const def = 0.55 * (form(s, 'sa', k.recentWeight, L.shots) / L.shots) + 0.45 * (form(s, 'ga', k.recentWeight, L.goals) / L.goals)
-    return { att: shrink(att, 1, n) * (1 + 0.6 * poss), def: shrink(def, 1, n) * (1 - 0.6 * poss) }
+    // Avantage domicile et retour à la moyenne calés sur 610 matchs de la saison 2026-2027 :
+    // au hockey, 15 matchs de forme contiennent surtout du hasard.
+    return { att: shrink(att, 1, n, L.prior) * (1 + 0.6 * poss), def: shrink(def, 1, n, L.prior) * (1 - 0.6 * poss) }
   }
   const s = { home: strength(m.home), away: strength(m.away) }
   const mul = { home: L.home, away: L.away }
@@ -238,16 +240,18 @@ function projectNhl(m: Match, k: Params): Projection {
   const totals = Array(2 * N + 2).fill(0)
   let home = 0, away = 0, tie = 0
   for (let h = 0; h <= N; h++) for (let a = 0; a <= N; a++) {
-    const p = ph[h] * pa[a]
+    // Les égalités à 60 minutes sont plus fréquentes que ne le prévoit Poisson (environ 22 % des matchs).
+    const p = ph[h] * pa[a] * (h === a ? L.tie : 1)
     if (h === a) { tie += p; totals[h + a + 1] += p } else { totals[h + a] += p; if (h > a) home += p; else away += p }
   }
   const z = home + away + tie
-  // La cote « moneyline » NHL inclut prolongation et tirs au but, quasi pile ou face.
+  // Prolongation et tirs au but : quasi pile ou face.
   const ot = clamp(0.5 + 0.05 * (lam.home - lam.away), 0.4, 0.6)
   const win = (home + tie * ot) / z
   const dist = totals.map((x: number) => x / z)
   return {
-    probs: { home: win, draw: 0, away: 1 - win },
+    // Pari à 60 minutes (avec nul) ou prolongation incluse, selon ce que cotent les bookmakers.
+    probs: m.h2h.draw ? { home: home / z, draw: tie / z, away: away / z } : { home: win, draw: 0, away: 1 - win },
     expected: { ...lam, unit: 'buts' },
     over: (line) => overFromDist(dist, line),
     propScale: { home: 1 + 0.5 * (lam.home / L.goals - 1), away: 1 + 0.5 * (lam.away / L.goals - 1) },
@@ -327,10 +331,10 @@ export function evaluate(m: Match, k: Params): Analysis {
     })
   }
 
-  const three = m.sport === 'foot'
+  const three = m.sport === 'foot' || !!m.h2h.draw
   const keys = three ? (['home', 'draw', 'away'] as const) : (['home', 'away'] as const)
   const mk = noVig(keys.map((x) => m.h2h[x]))
-  const winLabel = three ? 'Résultat 1N2' : m.sport === 'tennis' ? 'Vainqueur' : 'Vainqueur (prol. incluse)'
+  const winLabel = m.sport === 'foot' ? 'Résultat 1N2' : three ? 'Résultat à 60 min (sans prol.)' : m.sport === 'tennis' ? 'Vainqueur' : 'Vainqueur (prol. incluse)'
   keys.forEach((x, i) => add('1N2', x, x === 'draw' ? 'Match nul' : m[x].name, winLabel, m.h2h[x], pj.probs[x], mk[i], formRel, penalty))
 
   if (m.totals) {
