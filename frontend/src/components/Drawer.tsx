@@ -34,7 +34,7 @@ function PickTable({ picks }: { picks: Pick[] }) {
 function Summary({ m, a, pick }: { m: Match; a: Analysis; pick: Pick }) {
   const parts: [string, number, number][] = [['Probabilité', pick.parts.prob, 55], ['Stabilité des données', pick.parts.reliability, 25], ['Accord avec le marché', pick.parts.agreement, 20]]
   const outcomes = a.picks.filter((p) => p.kind === '1N2')
-  const order: ('home' | 'draw' | 'away')[] = m.sport === 'foot' ? ['home', 'draw', 'away'] : ['home', 'away']
+  const order: ('home' | 'draw' | 'away')[] = m.sport === 'foot' || m.h2h.draw ? ['home', 'draw', 'away'] : ['home', 'away']
   return (
     <>
       <Section title={`${pick.label} à ${n(pick.odds, 2)}`} aside={`${pick.detail} · ${pick.book}`}>
