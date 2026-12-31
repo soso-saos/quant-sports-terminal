@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.sqlite3 binary
+frontend/public/data/matches.json -diff linguist-generated
+backend/tests/fixtures/*.json -diff linguist-generated

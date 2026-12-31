@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-single/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.tmp
+*.log
+
+# Clés d'API : jamais dans le dépôt
+.env
+.env.*
+!.env.example
+
+# backend/quant.sqlite3 et frontend/public/data/matches.json sont volontairement versionnés :
+# le robot les met à jour chaque matin.
