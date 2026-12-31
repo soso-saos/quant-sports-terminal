@@ -67,6 +67,11 @@ class DB:
                 id TEXT PRIMARY KEY, ref TEXT, sport TEXT, start TEXT, kind TEXT, side TEXT, line REAL, label TEXT,
                 odds REAL, p REAL, p_model REAL, p_market REAL, ev REAL, confidence REAL, signal INTEGER, qid TEXT, won INTEGER);
         """)
+        if self.c.execute("PRAGMA user_version").fetchone()[0] < 1:
+            # Les premiers pronostics NHL mélangeaient cotes à 60 minutes et prolongation incluse : on les écarte.
+            self.c.execute("DELETE FROM picks WHERE sport='nhl'")
+            self.c.execute("DELETE FROM odds WHERE qid LIKE 'nhl-%'")
+            self.c.execute("PRAGMA user_version = 1")
 
     def cached(self, key, ttl):
         row = self.c.execute("SELECT at, used, body FROM cache WHERE key=?", (key,)).fetchone()
