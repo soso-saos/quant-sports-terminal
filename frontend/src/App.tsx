@@ -6,7 +6,8 @@ import { mean } from './engine/math.ts'
 import { n, pc, session, signed, week } from './format.ts'
 import { useData } from './useData.ts'
 import { BACKTEST, BACKTEST_NBA } from './data/backtest.ts'
-import { AllMatches, type Listed } from './components/AllMatches.tsx'
+import { chances } from './chances.ts'
+import { Chances, type Listed } from './components/Chances.tsx'
 import { Drawer } from './components/Drawer.tsx'
 import { Grid, sortRows, type Row, type Sort } from './components/Grid.tsx'
 import { Results } from './components/Results.tsx'
@@ -17,8 +18,8 @@ const DEFAULT_FILTERS: Filters = { sport: 'all', day: 'all', minConf: 45, minEv:
 type Rank = 'ev' | 'p' | 'confidence'
 const RANKS: [Rank, string][] = [['ev', 'Value'], ['p', 'Probabilité'], ['confidence', 'Confiance']]
 
-type View = 'signals' | 'check' | 'all' | 'results'
-const VIEWS: [View, string][] = [['signals', 'Signaux'], ['check', 'À vérifier'], ['all', 'Tous les matchs'], ['results', 'Résultats']]
+type View = 'chances' | 'signals' | 'check' | 'results'
+const VIEWS: [View, string][] = [['chances', 'Chances'], ['signals', 'Signaux'], ['check', 'À vérifier'], ['results', 'Résultats']]
 
 const KEY = 'qst-settings-v2'
 const KEY_ODDS = 'qst-mes-cotes-v1'
@@ -52,7 +53,7 @@ export default function App() {
   const [q, setQ] = useState('')
   const [menu, setMenu] = useState(false)
   const [open, setOpen] = useState<{ match: string; pick: string } | null>(null)
-  const [view, setView] = useState<View>('signals')
+  const [view, setView] = useState<View>('chances')
   const [mine, setMine] = useState(restoreOdds)
   const [now, setNow] = useState(Date.now)
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(t) }, [])
@@ -88,7 +89,7 @@ export default function App() {
     const hits = keep(view === 'check')
     const counts: Record<string, number> = { all: 0 }
     const add = (s: string, x: number) => { counts[s] = (counts[s] ?? 0) + x; counts.all += x }
-    if (view === 'all') { for (const x of inDay) add(x.match.sport, 1); for (const g of later) add(g.sport, 1) } else for (const h of hits) add(h.match.sport, h.picks.length)
+    if (view === 'chances') { for (const x of inDay) add(x.match.sport, 1); for (const g of later) add(g.sport, 1) } else for (const h of hits) add(h.match.sport, h.picks.length)
     const chosen = hits.filter((h) => ok(h.match.sport))
     const checks = keep(true).filter((h) => ok(h.match.sport)).reduce((a, h) => a + h.picks.length, 0)
     const listed: Listed[] = [...inDay.filter((x) => ok(x.match.sport)).map((x) => ({ start: x.match.start, ...x })), ...later.filter((g) => ok(g.sport)).map((g) => ({ start: g.start, later: g }))].sort((a, b) => a.start.localeCompare(b.start))
@@ -98,7 +99,13 @@ export default function App() {
 
   const sorted = useMemo(() => sortRows(rows, sort), [rows, sort])
   const best = scope.picks.reduce<Pick | null>((b, p) => (!b || p.ev > b.ev ? p : b), null)
-  const kpis: Kpi[] = [
+  const favs = listed.flatMap((x) => { if (!('match' in x)) return []; const c = chances(x.match, x.analysis); return c ? [{ name: x.match[c.fav].name, p: c.probs[c.fav] }] : [] }).sort((a, b) => b.p - a.p)
+  const kpis: Kpi[] = view === 'chances' ? [
+    { label: f.day === 'all' ? 'Matchs sur 7 jours' : 'Matchs du jour', value: n(listed.length), note: `${n(favs.length)} avec chances` },
+    { label: 'Favoris nets', value: n(favs.filter((x) => x.p >= 0.695).length), note: '70 % ou plus' },
+    { label: 'Plus gros favori', value: favs.length ? pc(favs[0].p) : '–', note: favs[0]?.name ?? 'aucun match' },
+    { label: 'Matchs ouverts', value: n(favs.filter((x) => x.p < 0.545).length), note: 'moins de 55 %' },
+  ] : [
     { label: view === 'check' ? 'Paris à vérifier' : f.day === 'all' ? 'Signaux sur 7 jours' : 'Signaux du jour', value: n(scope.picks.length), note: `sur ${scope.matches} match${scope.matches > 1 ? 's' : ''}` },
     { label: 'Réussite théorique moyenne', value: scope.picks.length ? pc(mean(scope.picks.map((p) => p.p)), 1) : '–', note: 'non vérifiée' },
     { label: 'Meilleure value', value: best ? signed(best.ev) : '–', note: best ? best.label : 'aucun signal', tone: 'up' },
@@ -134,7 +141,7 @@ export default function App() {
           </nav>
           {view === 'results' ? <Results data={data} /> : <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            {view !== 'all' && <><div className="flex rounded border border-line bg-card p-0.5" role="group" aria-label="Affichage">
+            {view !== 'chances' && <><div className="flex rounded border border-line bg-card p-0.5" role="group" aria-label="Affichage">
               {([[false, 'Un pari par match'], [true, 'Tous les paris']] as const).map(([v, l]) => <button key={l} aria-pressed={all === v} onClick={() => setAll(v)} className={`h-8 rounded-[3px] px-2.5 text-[13px] ${all === v ? 'bg-raise text-ink' : 'text-mute hover:text-ink'}`}>{l}</button>)}
             </div>
             <div className="flex items-center rounded border border-line bg-card p-0.5" role="group" aria-label="Critère prioritaire">
@@ -146,14 +153,15 @@ export default function App() {
               <input id="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Équipe, joueur, ligue" aria-label="Rechercher" className="w-full bg-transparent text-base outline-none placeholder:text-mute md:text-[13px]" />
             </label>
           </div>
+          {view === 'chances' && data.source === 'live' && listed.length > 0 && <Note>70 % veut dire environ 7 fois sur 10 : même un gros favori perd parfois. Chances calculées à 80 % d’après les bookmakers (marge retirée) et à 20 % d’après le modèle, un dosage vérifié sur d’anciens matchs de foot et de NBA. <button onClick={() => setView('results')} className="underline underline-offset-2 hover:text-ink">Voir la vérification</button></Note>}
           {view === 'check' && <Note>Ces paris affichent un écart anormal avec les bookmakers, ou dépendent d’un gardien NHL non confirmé. Le plus souvent, il manque une information au modèle : composition, blessure, rotation. En football, miser dessus aurait fait perdre {n(-BACKTEST.suspects.roi * 100)} % des mises entre 2021 et 2026.</Note>}
           {view === 'signals' && data.source === 'live' && rows.length > 0 && <Note>Ces signaux ne sont pas prouvés. Sur les matchs passés, miser dessus aurait fait perdre {n(-BACKTEST.roi * 100, 1)} % des mises en football et {n(-BACKTEST_NBA.roi * 100, 1)} % en NBA. Utilisez-les pour analyser un match, pas pour miser. <button onClick={() => setView('results')} className="underline underline-offset-2 hover:text-ink">Voir les tests</button></Note>}
-          {view === 'all' ? (listed.length ? <AllMatches items={listed} active={open?.match} onOpen={(m) => setOpen({ match: m.id, pick: '' })} /> : <p className="rounded-lg border border-line bg-card px-5 py-14 text-center text-mute">Aucun match avec ces filtres.</p>) : sorted.length ? <Grid rows={sorted} sort={sort} setSort={setSort} active={open?.match} onOpen={(r) => setOpen({ match: r.match.id, pick: r.pick.id })} /> : (
+          {view === 'chances' ? (listed.length ? <Chances items={listed} active={open?.match} onOpen={(m, pick) => setOpen({ match: m.id, pick })} /> : <p className="rounded-lg border border-line bg-card px-5 py-14 text-center text-mute">Aucun match avec ces filtres.</p>) : sorted.length ? <Grid rows={sorted} sort={sort} setSort={setSort} active={open?.match} onOpen={(r) => setOpen({ match: r.match.id, pick: r.pick.id })} /> : (
             <div className="rounded-lg border border-line bg-card px-5 py-14 text-center">
               <p className="font-medium">{view === 'check' ? 'Aucun pari à vérifier' : 'Aucun signal avec ces réglages'}</p>
               <p className="mx-auto mt-1 max-w-md text-[13px] text-mute">{k.modelWeight === 0 ? 'Le moteur suit entièrement le marché : la marge du bookmaker rend toute value négative.' : 'Baissez le seuil de confiance ou de value, ou élargissez les jours et les types de pari.'}</p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <button onClick={() => setView('all')} className="h-9 rounded border border-line bg-raise px-3 text-[13px] hover:border-info">Voir tous les matchs</button>
+                <button onClick={() => setView('chances')} className="h-9 rounded border border-line bg-raise px-3 text-[13px] hover:border-info">Voir tous les matchs</button>
                 <button onClick={reset} className="h-9 rounded border border-line bg-raise px-3 text-[13px] hover:border-info">Réinitialiser les filtres</button>
               </div>
             </div>
@@ -161,7 +169,7 @@ export default function App() {
           <p className="mt-3 text-xs text-mute">
             {view === 'signals' && scope.matches - scope.withPick > 0 && <>{scope.matches - scope.withPick} match{scope.matches - scope.withPick > 1 ? 's' : ''} sans signal au-dessus des seuils. </>}
             {data.source === 'demo' && <>Joueurs fictifs, statistiques et cotes simulées. </>}
-            Une value positive est une estimation du modèle, pas un gain assuré. Interdit aux moins de 18 ans. Joueurs Info Service : <span className="num whitespace-nowrap">09 74 75 13 13</span>.
+            {view === 'chances' ? 'Une forte chance n’est pas une certitude, et ne rend pas un pari rentable.' : 'Une value positive est une estimation du modèle, pas un gain assuré.'} Interdit aux moins de 18 ans. Joueurs Info Service : <span className="num whitespace-nowrap">09 74 75 13 13</span>.
           </p>
           </>}
         </main>

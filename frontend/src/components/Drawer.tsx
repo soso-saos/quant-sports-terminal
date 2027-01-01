@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, ShieldAlert, X } from 'lucide-react'
 import type { Analysis, Match, Params, Pick, Player, SideKey } from '../engine/types.ts'
+import { chances } from '../chances.ts'
 import { evaluate, statLabel } from '../engine/engine.ts'
 import { mean } from '../engine/math.ts'
 import { metricsFor } from '../metrics.ts'
@@ -40,6 +41,7 @@ function PickTable({ picks, my }: { picks: Pick[]; my: Mine }) {
 function Summary({ m, a, pick, my }: { m: Match; a: Analysis; pick: Pick; my: Mine }) {
   const parts: [string, number, number][] = [['Probabilité', pick.parts.prob, 55], ['Stabilité des données', pick.parts.reliability, 25], ['Accord avec le marché', pick.parts.agreement, 20]]
   const outcomes = a.picks.filter((p) => p.kind === '1N2')
+  const ch = chances(m, a)
   const order: ('home' | 'draw' | 'away')[] = m.sport === 'foot' || m.h2h.draw ? ['home', 'draw', 'away'] : ['home', 'away']
   return (
     <>
@@ -67,18 +69,20 @@ function Summary({ m, a, pick, my }: { m: Match; a: Analysis; pick: Pick; my: Mi
           {order.map((o) => {
             const p = outcomes.find((x) => x.id.endsWith(`:${o}`))
             const model = a.probs[o]
+            const chance = ch?.probs[o]
             return (
               <div key={o} className="grid grid-cols-[minmax(0,120px)_minmax(0,1fr)] items-center gap-3">
                 <span className="truncate text-[13px]">{o === 'draw' ? 'Match nul' : m[o].name}</span>
                 <div className="flex flex-col gap-1">
-                  {([['Modèle', model, COLOR[o]], ...(p ? [['Marché', p.pMarket, '#4a5469'], ['Algo', p.p, '#e6eaf2']] : [])] as [string, number, string][]).map(([l, v, c]) => (
-                    <div key={l} className="flex items-center gap-2 text-xs"><span className="w-12 text-mute">{l}</span><div className="flex-1"><div className="h-2 rounded-r-[4px]" style={{ width: `${Math.max(1, v * 100)}%`, background: c }} /></div><span className="num w-14 text-right">{pc(v, 1)}</span></div>
+                  {([...(chance ? [['Chances', chance, '#e6eaf2']] : []), ['Modèle', model, COLOR[o]], ...(p ? [['Marché', p.pMarket, '#4a5469'], ['Algo', p.p, '#4a5469']] : [])] as [string, number, string][]).map(([l, v, c]) => (
+                    <div key={l} className={`flex items-center gap-2 text-xs ${l === 'Chances' ? 'font-semibold' : ''}`}><span className={`w-14 ${l === 'Chances' ? '' : 'text-mute'}`}>{l}</span><div className="flex-1"><div className="h-2 rounded-r-[4px]" style={{ width: `${Math.max(1, v * 100)}%`, background: c }} /></div><span className="num w-14 text-right">{pc(v, 1)}</span></div>
                   ))}
                 </div>
               </div>
             )
           })}
         </div>
+        {ch && <p className="mt-3 text-xs text-mute">« Chances » : 80 % bookmakers et 20 % modèle, plus juste que le modèle seul. « Algo » : moitié-moitié, utilisé pour chercher de la value.</p>}
       </Section>
 
       <Section title="Ce qui a pesé dans le calcul">

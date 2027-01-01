@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Dataset, ResultLine, Results as Data } from '../engine/types.ts'
-import { BACKTEST as B, BACKTEST_NBA as N } from '../data/backtest.ts'
+import { BACKTEST as B, BACKTEST_NBA as N, CHANCES_CHECK as C } from '../data/backtest.ts'
 import { dateTime, n, pc, signed, SPORT } from '../format.ts'
 import { SportIcon } from './ui.tsx'
 
@@ -118,6 +118,15 @@ export function Results({ data }: { data: Dataset }) {
   return (
     <div className="flex flex-col gap-3">
       {data.results ? <Live r={data.results} /> : <Card title="Résultats réels du site"><p className="text-[13px] text-mute">Le bilan apparaît dès que le robot a collecté de vraies données.</p></Card>}
+      <Card title="Les « Chances » sont-elles justes ?" aside="Matchs passés, favori de chaque match">
+        <p className="max-w-3xl text-[13px]"><strong className="font-semibold">Oui, en football et en NBA.</strong> Quand le site annonce 74 %, le favori gagne environ 74 fois sur 100. Mais le favori ne gagne que dans <span className="num">{pc(C.foot.right)}</span> des matchs de foot et <span className="num">{pc(C.nba.right)}</span> des matchs NBA : le reste est une part de hasard que personne ne sait prévoir.</p>
+        <div className="mt-5 grid gap-x-10 gap-y-6 md:grid-cols-2">
+          {([['Football', C.foot], ['NBA', C.nba]] as const).map(([t, c]) => <div key={t}><h3 className="mb-2 text-[13px] font-semibold">{t}</h3>
+            <table className="w-full text-[13px]"><thead className="text-xs text-mute"><tr><TH left>Chances du favori</TH><TH>Annoncé</TH><TH>Arrivé</TH><TH>Matchs</TH></tr></thead>
+              <tbody>{c.rows.map(([l, a, o, k]) => <tr key={l} className="num border-t border-line/70 text-right"><td className="py-1.5 text-left font-sans">{l}</td><td>{pc(a, 1)}</td><td>{pc(o, 1)}</td><td className="text-mute">{n(k)}</td></tr>)}</tbody></table></div>)}
+        </div>
+        <p className="mt-5 text-xs text-mute">NHL et tennis : pas encore vérifié, faute d’anciennes cotes. Le même dosage leur est appliqué par prudence.</p>
+      </Card>
       <Card title="Test sur le passé : football" aside="5 championnats, août 2021 à septembre 2026">
         <p className="max-w-3xl text-[13px]">Le modèle a été rejoué sur <span className="num">{n(B.matches)}</span> matchs, avec les seules données connues avant chacun. <strong className="font-semibold">Ses probabilités sont justes, mais ses values ne rapportent pas :</strong> miser sur chaque signal aurait fait perdre <span className="num">{n(-B.roi * 100, 1)} %</span> des mises, même aux meilleures cotes du marché.</p>
         <div className="mt-4 grid grid-cols-2 gap-4 md:grid-cols-4">

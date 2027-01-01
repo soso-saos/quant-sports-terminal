@@ -24,3 +24,13 @@ export const BACKTEST_NBA = {
   favourites: { n: 1494, old: 0.686, model: 0.758, market: 0.823, real: 0.817 },
   calibration: [[0.154, 0.193, 135], [0.286, 0.289, 610], [0.431, 0.41, 1099], [0.574, 0.581, 1643], [0.719, 0.717, 1192], [0.855, 0.824, 461]] as [number, number, number][],
 }
+
+/**
+ * Chances affichées (80 % bookmakers, 20 % modèle) : favori annoncé et ce qui est arrivé.
+ * Foot : août 2021 à septembre 2026. NBA : octobre 2021 à janvier 2026. [tranche, annoncé, arrivé, matchs]
+ */
+export const CHANCES_CHECK = {
+  foot: { right: 0.537, rows: [['33 à 40 %', 0.378, 0.392, 1404], ['40 à 50 %', 0.447, 0.451, 2823], ['50 à 60 %', 0.548, 0.552, 2048], ['60 à 70 %', 0.647, 0.66, 1343], ['70 à 80 %', 0.743, 0.746, 749], ['80 % et plus', 0.844, 0.847, 294]] },
+  nba: { right: 0.679, rows: [['50 à 60 %', 0.552, 0.57, 1816], ['60 à 70 %', 0.649, 0.65, 1770], ['70 à 80 %', 0.747, 0.748, 1305], ['80 à 90 %', 0.842, 0.848, 800], ['90 % et plus', 0.913, 0.961, 77]] },
+} as { foot: ChanceCheck; nba: ChanceCheck }
+interface ChanceCheck { right: number; rows: [string, number, number, number][] }
