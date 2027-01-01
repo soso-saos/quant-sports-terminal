@@ -304,7 +304,7 @@ def test_tennis_results(tmp_path):
 
 
 def test_quota_is_strict(tmp_path, monkeypatch):
-    """Un mois de 31 jours, deux passages par jour plus une relance, plus de compétitions que le budget n'en permet."""
+    """Un mois de 31 jours, quatre passages par jour plus une relance, plus de compétitions que le budget n'en permet."""
     keys = ["soccer_france_ligue_one", "soccer_epl", "basketball_nba", "icehockey_nhl", "soccer_spain_la_liga", "soccer_italy_serie_a", "tennis_atp_x", "tennis_atp_y", "tennis_wta_x", "tennis_wta_y", "soccer_germany_bundesliga"]
     clock = {"day": 1, "hour": 7}
     now = lambda: datetime(2027, 1, clock["day"], clock["hour"], tzinfo=timezone.utc)  # noqa: E731
@@ -324,10 +324,12 @@ def test_quota_is_strict(tmp_path, monkeypatch):
     for day in range(1, 32):
         s = Many()
         s.paid = []
-        for hour in (7, 8, 17):
+        for hour in (7, 8, 12, 17, 21):
             clock.update(day=day, hour=hour)
             odds = OddsApi(Http(db, s, lambda _: None), "k")
             plan, _ = odds.plan(run_daily.PRIORITY, 7)
+            # NBA et NHL restent affichées à chaque passage, même plafond atteint.
+            assert {"basketball_nba", "icehockey_nhl"} <= {k for _, k, _ in plan}, (day, hour)
             for _sport, k, markets in plan:
                 odds.events(k, 7, markets)
         assert 12 <= s.credits <= 20 and s.paid.count("basketball_nba") == s.paid.count("icehockey_nhl") == 2, (day, s.paid)
@@ -437,3 +439,23 @@ def test_nba_ratings():
     assert sorted(net, key=net.get, reverse=True) == list("ABCDE")
     assert abs(r["mu"] - 115) < 0.5 and abs(r["home"] - 1) < 0.1 and 12 < net["A"] - net["E"] <= 15.1
     assert nba_ratings(rows[:50], now_) is None
+
+
+def test_old_odds_are_kept_when_the_cap_is_reached(tmp_path, monkeypatch):
+    clock = {"h": 0}
+    base = datetime(2027, 1, 1, 7, tzinfo=timezone.utc)
+    now = lambda: base + timedelta(hours=clock["h"])  # noqa: E731
+    monkeypatch.setattr("common.utcnow", now), monkeypatch.setattr("providers.utcnow", now)
+    monkeypatch.setattr("common.time.time", lambda: now().timestamp())
+    db = DB(tmp_path / "o.db")
+    odds = OddsApi(Http(db, None, lambda _: None), "k")
+    monkeypatch.setattr(odds, "_free", lambda path, **_k: [{"commence_time": iso(now() + timedelta(days=1))}] if path else [{"key": "icehockey_nhl", "active": True}])
+    url, params = f"{odds.BASE}/icehockey_nhl/odds", odds._odds_params("h2h,totals")
+    db.store(Http.key(url, params), [{"vieilles": "cotes"}], 86400)
+    db.spend("odds-credits", 20)
+    clock["h"] = 8  # cotes dépassées, plafond atteint
+    want = [("nhl", "icehockey_nhl", "h2h,totals")]
+    assert odds.plan(want, 7) == (want, [])
+    assert odds._paid("/icehockey_nhl/odds", 2, 6 * 3600, **odds._odds_params("h2h,totals")) == [{"vieilles": "cotes"}]
+    db.c.execute("DELETE FROM cache")
+    assert odds.plan(want, 7) == ([], ["icehockey_nhl"])

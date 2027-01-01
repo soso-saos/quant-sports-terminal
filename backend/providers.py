@@ -73,6 +73,10 @@ class OddsApi:
             return 3 * DAY
         return since_midnight()
 
+    def _stale(self, url, params):
+        """Dernières cotes connues, même dépassées (un jour, trois en football) : mieux vaut les garder que perdre le sport."""
+        return self.http.db.cached(self.http.key(url, params), 3 * DAY if "/soccer_" in url else DAY)
+
     def _paid(self, path, cost, ttl=None, **params):
         """Appel facturé. Une réponse encore fraîche est resservie sans rien consommer."""
         ttl = ttl or since_midnight()
@@ -81,12 +85,18 @@ class OddsApi:
         if hit is not None:
             return hit
         if cost > self.allowance():
+            old = self._stale(url, params)
+            if old is not None:
+                return old
             raise ProviderError(f"The Odds API : plafond de {self.daily} crédits par jour atteint, {path.split('/')[1]} ignoré")
         self.http.last_headers.pop("odds", None)
         try:
             body = self.http.get("odds", url, params, ttl=3 * DAY if path.startswith("/soccer_") else DAY, fresh=True)
         except ProviderError:
             self.http.db.spend("odds-credits", cost)  # par prudence : l'appel a pu être facturé
+            old = self._stale(url, params)
+            if old is not None:
+                return old
             raise
         self._read_balance()
         self.http.db.spend("odds-credits", float(self.http.last_headers.get("odds", {}).get("x-requests-last") or cost))
@@ -106,7 +116,10 @@ class OddsApi:
         for sport, key, markets in wanted:
             for k in [x for x in active if x == key or (key.endswith("*") and x.startswith(key[:-1]))]:
                 cost = len(markets.split(",")) * len(self.regions.split(","))
-                paid = self.http.db.cached(self.http.key(f"{self.BASE}/{k}/odds", self._odds_params(markets)), self.freshness(k)) is not None
+                url, params = f"{self.BASE}/{k}/odds", self._odds_params(markets)
+                paid = self.http.db.cached(self.http.key(url, params), self.freshness(k)) is not None
+                if not paid and cost > budget and self._stale(url, params) is not None:
+                    paid = True  # plafond atteint : on ressert les dernières cotes
                 if not paid and not self._soon(self._free(f"/{k}/events", ttl=3 * HOUR), days):
                     continue
                 if not paid and cost > budget:
