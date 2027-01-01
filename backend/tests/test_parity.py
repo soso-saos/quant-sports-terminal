@@ -73,3 +73,10 @@ def test_goalie_dependent_value_is_not_a_signal():
     assert abs(sure["ev"] - unsure["ev"]) < 1e-12 and unsure["pLow"] < unsure["p"]
     if abs(sure["pModel"] - sure["pMarket"]) <= 0.15:
         assert not sure["suspect"] and unsure["suspect"]
+
+
+def test_tennis_margin_uses_power():
+    two = [1 / 1.1, 1 / 7]
+    assert engine.devig(two)[0] < engine.devig(two, True)[0] < 1  # le gros favori est sous-estimé par la règle de trois
+    fair = engine.no_vig([{"odds": 1.1}, {"odds": 7}], True)
+    assert abs(sum(fair) - 1) < 1e-12 and fair == engine.devig(two, True)

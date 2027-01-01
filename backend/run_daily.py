@@ -60,7 +60,7 @@ def attach_odds(match, event, db):
     if not all(h2h.get(k) for k in keys):
         return False
     match["h2h"] = {}
-    for k, q in zip(keys, consensus([h2h[k] for k in keys])):
+    for k, q in zip(keys, consensus([h2h[k] for k in keys], True if match["sport"] == "tennis" else None)):
         q["history"] = db.snapshot(f"{match['id']}:{k}", q["odds"])
         match["h2h"][k] = q
     if totals:

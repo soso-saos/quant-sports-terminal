@@ -146,12 +146,12 @@ class OddsApi:
         return [{"stat": s, "player": p, "line": pt, "over": q["Over"], "under": q["Under"]} for (s, p), (_, pt, q) in best.items()]
 
 
-def consensus(groups):
+def consensus(groups, power=None):
     """groups : une liste [(cote, book)] par issue. Meilleure cote + probabilité moyenne du marché sans marge."""
     quotes = [{"odds": max(g)[0], "book": max(g)[1]} if g else None for g in groups]
     if all(groups):
         inv = [mean(1 / o for o, _ in g) for g in groups]
-        for q, x in zip(quotes, devig(inv)):
+        for q, x in zip(quotes, devig(inv, power)):
             q["fair"] = x
     return quotes
 

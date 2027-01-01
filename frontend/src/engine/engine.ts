@@ -304,10 +304,10 @@ export function projectProp(logs: number[], line: number, scale: number, recent:
 
 /**
  * Trois issues : méthode « puissance », p = (1 / cote) ** k, car la marge pèse surtout sur les grosses cotes.
- * Deux issues : règle de trois, plus juste sur 11 948 matchs NBA (2015-2026).
+ * Deux issues : règle de trois, plus juste sur 11 948 matchs NBA (2015-2026), sauf au tennis (47 296 matchs, 2010-2019).
  */
-function devig(inv: number[]): number[] {
-  if (inv.length < 3) { const sum = inv.reduce((a, b) => a + b, 0); return inv.map((x) => x / sum) }
+function devig(inv: number[], power = inv.length > 2): number[] {
+  if (!power) { const sum = inv.reduce((a, b) => a + b, 0); return inv.map((x) => x / sum) }
   let lo = 0.3, hi = 3
   for (let i = 0; i < 60; i++) {
     const k = (lo + hi) / 2
@@ -319,12 +319,12 @@ function devig(inv: number[]): number[] {
 }
 
 /** Probabilités du marché, marge du bookmaker retirée. */
-export function noVig(quotes: (Quote | undefined)[]): number[] {
+export function noVig(quotes: (Quote | undefined)[], power?: boolean): number[] {
   if (quotes.every((q) => q?.fair !== undefined)) return quotes.map((q) => q!.fair!)
   const inv = quotes.map((q) => (q ? 1 / q.odds : 0))
   const known = inv.filter((x) => x > 0)
   if (known.length === 1) return inv.map((x) => x / 1.06)
-  const fair = devig(known)
+  const fair = devig(known, power)
   return inv.map((x) => (x > 0 ? fair.shift()! : 0))
 }
 
@@ -410,7 +410,7 @@ export function evaluate(m: Match, k: Params): Analysis {
 
   const three = m.sport === 'foot' || !!m.h2h.draw
   const keys = three ? (['home', 'draw', 'away'] as const) : (['home', 'away'] as const)
-  const mk = noVig(keys.map((x) => m.h2h[x]))
+  const mk = noVig(keys.map((x) => m.h2h[x]), m.sport === 'tennis' || undefined)
   const winLabel = m.sport === 'foot' ? 'Résultat 1N2' : three ? 'Résultat à 60 min (sans prol.)' : m.sport === 'tennis' ? 'Vainqueur' : 'Vainqueur (prol. incluse)'
   keys.forEach((x, i) => add('1N2', x, x === 'draw' ? 'Match nul' : m[x].name, winLabel, m.h2h[x], pj.probs[x], mk[i], formRel, penalty, cases.map((c) => c.probs[x])))
 

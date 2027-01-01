@@ -26,11 +26,16 @@ export const BACKTEST_NBA = {
 }
 
 /**
- * Chances affichées (80 % bookmakers, 20 % modèle) : favori annoncé et ce qui est arrivé.
- * Foot : août 2021 à septembre 2026. NBA : octobre 2021 à janvier 2026. [tranche, annoncé, arrivé, matchs]
+ * Chances affichées : favori annoncé et ce qui est arrivé. [tranche, annoncé, arrivé, matchs]
+ * Foot (août 2021 - septembre 2026) et NBA (octobre 2021 - janvier 2026) : dosage du site, 80 % bookmakers et 20 % modèle.
+ * NHL (2011-2022, prolongation incluse) : même dosage, avec une version du modèle limitée aux buts.
+ * Tennis (ATP et WTA, 2010-2019) : cotes seules, le modèle n'a pas pu être rejoué.
+ * Sources NHL et tennis : github.com/flancast90/sportsbookreview-scraper, github.com/0xsimulacra/MLT.
  */
-export const CHANCES_CHECK = {
-  foot: { right: 0.537, rows: [['33 à 40 %', 0.378, 0.392, 1404], ['40 à 50 %', 0.447, 0.451, 2823], ['50 à 60 %', 0.548, 0.552, 2048], ['60 à 70 %', 0.647, 0.66, 1343], ['70 à 80 %', 0.743, 0.746, 749], ['80 % et plus', 0.844, 0.847, 294]] },
-  nba: { right: 0.679, rows: [['50 à 60 %', 0.552, 0.57, 1816], ['60 à 70 %', 0.649, 0.65, 1770], ['70 à 80 %', 0.747, 0.748, 1305], ['80 à 90 %', 0.842, 0.848, 800], ['90 % et plus', 0.913, 0.961, 77]] },
-} as { foot: ChanceCheck; nba: ChanceCheck }
-interface ChanceCheck { right: number; rows: [string, number, number, number][] }
+export const CHANCES_CHECK: ChanceCheck[] = [
+  { sport: 'Football', right: 0.537, rows: [['33 à 40 %', 0.378, 0.392, 1404], ['40 à 50 %', 0.447, 0.451, 2823], ['50 à 60 %', 0.548, 0.552, 2048], ['60 à 70 %', 0.647, 0.66, 1343], ['70 à 80 %', 0.743, 0.746, 749], ['80 % et plus', 0.844, 0.847, 294]] },
+  { sport: 'NBA', right: 0.679, rows: [['50 à 60 %', 0.552, 0.57, 1816], ['60 à 70 %', 0.649, 0.65, 1770], ['70 à 80 %', 0.747, 0.748, 1305], ['80 à 90 %', 0.842, 0.848, 800], ['90 % et plus', 0.913, 0.961, 77]] },
+  { sport: 'NHL', right: 0.591, rows: [['50 à 55 %', 0.525, 0.529, 4019], ['55 à 60 %', 0.574, 0.587, 3463], ['60 à 65 %', 0.622, 0.644, 2157], ['65 à 70 %', 0.67, 0.683, 997], ['70 % et plus', 0.729, 0.747, 356]] },
+  { sport: 'Tennis', right: 0.695, rows: [['50 à 60 %', 0.553, 0.545, 12608], ['60 à 70 %', 0.650, 0.642, 12963], ['70 à 80 %', 0.747, 0.751, 10764], ['80 à 90 %', 0.845, 0.842, 7054], ['90 % et plus', 0.941, 0.941, 3907]] },
+]
+interface ChanceCheck { sport: string; right: number; rows: [string, number, number, number][] }

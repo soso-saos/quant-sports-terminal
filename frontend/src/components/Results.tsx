@@ -119,13 +119,13 @@ export function Results({ data }: { data: Dataset }) {
     <div className="flex flex-col gap-3">
       {data.results ? <Live r={data.results} /> : <Card title="Résultats réels du site"><p className="text-[13px] text-mute">Le bilan apparaît dès que le robot a collecté de vraies données.</p></Card>}
       <Card title="Les « Chances » sont-elles justes ?" aside="Matchs passés, favori de chaque match">
-        <p className="max-w-3xl text-[13px]"><strong className="font-semibold">Oui, en football et en NBA.</strong> Quand le site annonce 74 %, le favori gagne environ 74 fois sur 100. Mais le favori ne gagne que dans <span className="num">{pc(C.foot.right)}</span> des matchs de foot et <span className="num">{pc(C.nba.right)}</span> des matchs NBA : le reste est une part de hasard que personne ne sait prévoir.</p>
+        <p className="max-w-3xl text-[13px]"><strong className="font-semibold">Oui, dans les quatre sports.</strong> Quand le site annonce 75 %, le favori gagne environ 75 fois sur 100. Mais le favori ne gagne pas toujours : {C.map((c, i) => <span key={c.sport}>{i > 0 && ', '}<span className="num">{pc(c.right)}</span> des matchs en {c.sport === 'Football' ? 'foot' : c.sport === 'Tennis' ? 'tennis' : c.sport}</span>)}. Le reste est une part de hasard que personne ne sait prévoir.</p>
         <div className="mt-5 grid gap-x-10 gap-y-6 md:grid-cols-2">
-          {([['Football', C.foot], ['NBA', C.nba]] as const).map(([t, c]) => <div key={t}><h3 className="mb-2 text-[13px] font-semibold">{t}</h3>
+          {C.map((c) => <div key={c.sport}><h3 className="mb-2 text-[13px] font-semibold">{c.sport}</h3>
             <table className="w-full text-[13px]"><thead className="text-xs text-mute"><tr><TH left>Chances du favori</TH><TH>Annoncé</TH><TH>Arrivé</TH><TH>Matchs</TH></tr></thead>
               <tbody>{c.rows.map(([l, a, o, k]) => <tr key={l} className="num border-t border-line/70 text-right"><td className="py-1.5 text-left font-sans">{l}</td><td>{pc(a, 1)}</td><td>{pc(o, 1)}</td><td className="text-mute">{n(k)}</td></tr>)}</tbody></table></div>)}
         </div>
-        <p className="mt-5 text-xs text-mute">NHL et tennis : pas encore vérifié, faute d’anciennes cotes. Le même dosage leur est appliqué par prudence.</p>
+        <p className="mt-5 text-xs text-mute">NHL : 2011 à 2022, prolongation incluse, avec une version du modèle limitée aux buts. Tennis : 2010 à 2019, cotes des bookmakers seules. Ces deux vérifications sont donc moins complètes que celles du foot et de la NBA. Données : sportsbookreview-scraper (flancast90) et MLT (0xsimulacra).</p>
       </Card>
       <Card title="Test sur le passé : football" aside="5 championnats, août 2021 à septembre 2026">
         <p className="max-w-3xl text-[13px]">Le modèle a été rejoué sur <span className="num">{n(B.matches)}</span> matchs, avec les seules données connues avant chacun. <strong className="font-semibold">Ses probabilités sont justes, mais ses values ne rapportent pas :</strong> miser sur chaque signal aurait fait perdre <span className="num">{n(-B.roi * 100, 1)} %</span> des mises, même aux meilleures cotes du marché.</p>
@@ -163,7 +163,7 @@ export function Results({ data }: { data: Dataset }) {
               <tbody>{([['Ancien modèle', N.favourites.old], ['Modèle actuel', N.favourites.model], ['Bookmakers', N.favourites.market], ['Arrivé en vrai', N.favourites.real]] as [string, number][]).map(([l, v]) => <tr key={l} className="border-t border-line/70"><td className="py-1.5">{l}</td><td className="num text-right">{pc(v, 1)}</td></tr>)}</tbody></table>
             <p className="mt-3 text-xs text-mute">Erreur de prédiction (plus bas, c’est mieux) : ancien modèle <span className="num">{n(N.brier.old, 3)}</span>, modèle actuel <span className="num">{n(N.brier.model, 3)}</span>, bookmakers <span className="num">{n(N.brier.market, 3)}</span>.</p></div>
         </div>
-        <p className="mt-5 text-xs text-mute">Test sans les blessures, absentes des données, et avec un seul bookmaker par match. Données : NBA-Machine-Learning-Sports-Betting (kyleskom). Pas de test équivalent pour la NHL et le tennis : seuls les résultats réels permettront d’en juger.</p>
+        <p className="mt-5 text-xs text-mute">Test sans les blessures, absentes des données, et avec un seul bookmaker par match. Données : NBA-Machine-Learning-Sports-Betting (kyleskom). Les signaux NHL et tennis n’ont pas été testés ainsi : seuls les résultats réels permettront d’en juger.</p>
       </Card>
       {data.results && data.results.last.length > 0 && <Last r={data.results} />}
     </div>

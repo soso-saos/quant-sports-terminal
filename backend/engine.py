@@ -377,14 +377,15 @@ def project_prop(logs, line, scale, recent):
 
 
 # --------------------------------------------------------- value et confiance
-def devig(inv):
+def devig(inv, power=None):
     """Retire la marge du bookmaker. `inv` : 1 / cote de chaque issue.
 
     Trois issues : méthode « puissance », p = (1 / cote) ** k, car la marge pèse surtout sur les grosses cotes
     (football : 6,1 % de réussite réelle pour 7,6 % annoncés sous 10 %, contre 6,8 % pour 7,2 % ainsi).
-    Deux issues : règle de trois, plus juste sur 11 948 matchs NBA (2015-2026).
+    Deux issues : règle de trois, plus juste sur 11 948 matchs NBA (2015-2026), sauf au tennis (`power=True`) :
+    sur 47 296 matchs ATP et WTA (2010-2019), la méthode « puissance » y est plus juste.
     """
-    if len(inv) < 3:
+    if not (len(inv) > 2 if power is None else power):
         return [x / sum(inv) for x in inv]
     lo, hi = 0.3, 3.0
     for _ in range(60):
@@ -397,7 +398,7 @@ def devig(inv):
     return [x / sum(out) for x in out]
 
 
-def no_vig(quotes):
+def no_vig(quotes, power=None):
     """Retire la marge du bookmaker (ou reprend le consensus déjà calculé)."""
     if all(q and q.get("fair") is not None for q in quotes):
         return [q["fair"] for q in quotes]
@@ -405,7 +406,7 @@ def no_vig(quotes):
     known = [x for x in inv if x > 0]
     if len(known) == 1:
         return [x / 1.06 for x in inv]
-    fair = iter(devig(known)) if known else iter(())
+    fair = iter(devig(known, power)) if known else iter(())
     return [next(fair) if x > 0 else 0.0 for x in inv]
 
 
@@ -462,7 +463,7 @@ def evaluate(m, k=None):
         })
 
     keys = ("home", "draw", "away") if m["sport"] == "foot" or m["h2h"].get("draw") else SIDES
-    for x, pm in zip(keys, no_vig([m["h2h"].get(x) for x in keys])):
+    for x, pm in zip(keys, no_vig([m["h2h"].get(x) for x in keys], True if m["sport"] == "tennis" else None)):
         add("1N2", x, "Match nul" if x == "draw" else m[x]["name"], m["h2h"].get(x), pj["probs"][x], pm, rel_form, penalty, [c["probs"][x] for c in cases])
 
     t = m.get("totals")
