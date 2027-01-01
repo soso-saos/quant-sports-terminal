@@ -61,7 +61,7 @@ Le résumé du passage (matchs, crédits consommés, alertes) s'affiche en bas d
 ## Ensuite
 
 - **Chaque matin et chaque soir** : tout est automatique. Le passage du soir actualise les cotes NBA et NHL. GitHub démarre parfois les tâches planifiées avec du retard.
-- **Heure d'été** : `0 7 * * *` est en UTC, donc 09:00 à Paris à partir du 28 mars 2027. Pour rester à 08:00, remplacer 7 par 6 en haut de `.github/workflows/update-and-deploy.yml`.
+- **Heure d'été** : les horaires du robot sont en UTC, donc une heure plus tard à Paris à partir du 28 mars 2027. Pour garder la même heure, retirer 1 à chaque heure en haut de `.github/workflows/update-and-deploy.yml`.
 - **Modifier le code** : le robot commite deux fois par jour, il faut donc récupérer ses commits d'abord.
 
 ```bash

@@ -409,3 +409,12 @@ def test_nhl_formats_are_not_mixed(tmp_path):
         db.c.execute("INSERT INTO picks(id, ref, sport, kind, side, line) VALUES(?, 'nhl:1', 'nhl', '1N2', ?, ?)", (str(i), side, line))
     run_daily.settle(db, {"nhl:1": (4, 3)}, {"nhl:1"})
     assert [w for (w,) in db.c.execute("SELECT won FROM picks ORDER BY id")] == [1, 0, 1]
+
+
+def test_nhl_finals_for_idle_teams(monkeypatch):
+    """Un match fini se règle même si aucune des deux équipes ne rejoue dans les jours couverts."""
+    nhl = providers.Nhl(None)
+    landing = {"gameState": "OFF", "homeTeam": {"score": 4}, "awayTeam": {"score": 3}, "periodDescriptor": {"periodType": "OT"}}
+    monkeypatch.setattr(nhl, "get", lambda path, ttl, slim: slim(landing))
+    assert nhl.finals(["nhl:2026020001", "nba:1"]) == {"nhl:2026020001": [4, 3]}
+    assert nhl.overtime() == {"nhl:2026020001"}

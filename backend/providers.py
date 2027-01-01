@@ -243,7 +243,7 @@ def espn_games(http, path, back, ahead):
     while (year, month) <= (hi.year, hi.month):
         # Un mois terminé depuis deux semaines ne change plus : gardé en mémoire définitivement.
         closed = (now - timedelta(days=14)).strftime("%Y%m") > f"{year}{month:02d}"
-        for g in http.get("espn", f"{ESPN}/{path}/scoreboard", {"dates": f"{year}{month:02d}", "limit": 1000}, ttl=None if closed else since_midnight(), slim=slim):
+        for g in http.get("espn", f"{ESPN}/{path}/scoreboard", {"dates": f"{year}{month:02d}", "limit": 1000}, ttl=None if closed else 3 * HOUR, slim=slim):
             if lo <= parse_dt(g["start"]) <= hi:
                 rows[g["id"]] = g
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
@@ -711,6 +711,7 @@ class Nhl:
 
     def __init__(self, http, goalies=None):
         self.http, self.games, self.teams, self.inj, self.starters = http, {}, None, None, goalies or {}
+        self.settled, self.ended = {}, {}
 
     def get(self, path, ttl=0, slim=None):
         return self.http.get("nhl", self.BASE + path, ttl=ttl, slim=slim)
@@ -725,7 +726,7 @@ class Nhl:
             return [{"id": g["id"], "startTimeUTC": g["startTimeUTC"], "gameState": g["gameState"], "period": (g.get("gameOutcome") or {}).get("lastPeriodType"), **{k: {"abbrev": g[k]["abbrev"], "score": g[k].get("score")} for k in ("homeTeam", "awayTeam")}}
                     for g in d["games"] if g["gameType"] in (2, 3)]
         out = []
-        for g in self.get(f"/club-schedule-season/{abbr}/now", since_midnight(), slim):
+        for g in self.get(f"/club-schedule-season/{abbr}/now", 3 * HOUR, slim):
             h, a = g["homeTeam"], g["awayTeam"]
             row = {"id": g["id"], "start": iso(parse_dt(g["startTimeUTC"])), "done": g["gameState"] in self.DONE, "home": self.teams.get(h["abbrev"], h["abbrev"]), "away": self.teams.get(a["abbrev"], a["abbrev"]),
                    "home_id": h["abbrev"], "away_id": a["abbrev"], "score": (h.get("score"), a.get("score")), "ot": g.get("period") in ("OT", "SO")}
@@ -836,8 +837,16 @@ class Nhl:
         home, away = self.side(g["home_id"], g["home"], g), self.side(g["away_id"], g["away"], g)
         return {"ref": f"nhl:{g['id']}", "league": "NHL", "start": g["start"], "home": home, "away": away, "warnings": warn}
 
-    def finals(self, _refs=()):
-        return {f"nhl:{i}": g["score"] for i, g in self.games.items() if g["done"]}
+    def finals(self, refs=()):
+        # Équipes sans match coté aujourd'hui : leur calendrier n'a pas été chargé, on lit la fiche du match.
+        slim = lambda d: {"done": d["gameState"] in self.DONE, "score": [d["homeTeam"].get("score"), d["awayTeam"].get("score")], "ot": (d.get("periodDescriptor") or {}).get("periodType") in ("OT", "SO")}  # noqa: E731
+        for i in sorted({int(r[4:]) for r in refs if r.startswith("nhl:")} - self.games.keys())[:30]:
+            try:
+                self.settled[i] = self.get(f"/gamecenter/{i}/landing", 3 * HOUR, slim)
+            except (ProviderError, KeyError):
+                continue
+        self.ended = {i: g for i, g in {**self.settled, **self.games}.items() if g["done"]}
+        return {f"nhl:{i}": g["score"] for i, g in self.ended.items()}
 
     def calendar(self):
         """Toute la semaine, y compris les équipes dont aucune cote n'est encore ouverte."""
@@ -852,7 +861,7 @@ class Nhl:
         return [(f"nhl:{i}", "NHL", g) for i, g in rows.items()]
 
     def overtime(self):
-        return {f"nhl:{i}" for i, g in self.games.items() if g["done"] and g["ot"]}
+        return {f"nhl:{i}" for i, g in self.ended.items() if g["ot"]}
 
 
 # ===================================================================== TENNIS
