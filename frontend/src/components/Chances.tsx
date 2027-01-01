@@ -6,7 +6,7 @@ import { ProbBar, SportIcon } from './ui.tsx'
 
 export type Listed = { start: string; match: Match; analysis: Analysis } | { start: string; later: Upcoming }
 
-const dayLabel = (iso: string) => {
+export const dayLabel = (iso: string) => {
   const d = new Date(`${session(iso)}T12:00:00`)
   const s = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })
   return s[0].toUpperCase() + s.slice(1)

@@ -39,3 +39,6 @@ export const CHANCES_CHECK: ChanceCheck[] = [
   { sport: 'Tennis', right: 0.695, rows: [['50 à 60 %', 0.553, 0.545, 12608], ['60 à 70 %', 0.650, 0.642, 12963], ['70 à 80 %', 0.747, 0.751, 10764], ['80 à 90 %', 0.845, 0.842, 7054], ['90 % et plus', 0.941, 0.941, 3907]] },
 ]
 interface ChanceCheck { sport: string; right: number; rows: [string, number, number, number][] }
+
+/** Matchs passés où le modèle et les bookmakers n'avaient pas le même favori : part de victoires de chacun (803 en foot, 863 en NBA). */
+export const DISAGREE = { foot: { market: 0.44, model: 0.288 }, nba: { market: 0.575, model: 0.425 } }
