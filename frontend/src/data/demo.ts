@@ -207,6 +207,10 @@ export function buildDemo(now = new Date()): Dataset {
     away.ctx.travelKm = Math.round(sport === 'foot' ? 250 + 900 * r() : 400 + 3200 * r())
     const match: Match = { id: `${sport}-${i}`, sport, league, start: date(day, hour), home, away, h2h: {}, props: [] }
     // Un match sur deux sans notes d'équipe : les deux calculs possibles du moteur restent testés.
+    if (sport === 'nba' && i % 2 === 0) {
+      match.ratings = { mu: 113.5, home: 1.1 }
+      for (const [s, q] of [[home, hq], [away, aq]] as const) s.rating = { att: round(3 * q, 2), def: round(-2.5 * q, 2) }
+    }
     if (sport === 'foot' && i % 2 === 0) {
       match.ratings = { mu: 1.4, home: 1.07 }
       for (const [s, q] of [[home, hq], [away, aq]] as const) {

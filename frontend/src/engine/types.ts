@@ -46,7 +46,7 @@ export interface Side {
   form: Game[]
   ctx: Context
   players: Player[]
-  /** Football : niveau sur la saison, adversaires pris en compte (1 = moyenne du championnat) */
+  /** Niveau sur la saison, adversaires pris en compte. Foot : 1 = moyenne du championnat. NBA : points d'écart à la moyenne. */
   rating?: { att: number; def: number }
   /** NHL */
   /** `alt` : la doublure, tant que le titulaire n'est pas confirmé */
@@ -76,7 +76,7 @@ export interface Match {
   totals?: { line: number; over: Quote; under: Quote }
   props: PropLine[]
   warnings?: string[]
-  /** Football : buts moyens par équipe et avantage du terrain du championnat */
+  /** Football et NBA : score moyen par équipe et avantage du terrain */
   ratings?: { mu: number; home: number }
 }
 

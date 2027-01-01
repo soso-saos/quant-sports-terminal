@@ -13,7 +13,7 @@ DEFAULT_PARAMS = {"modelWeight": 0.5, "recentWeight": 0.6, "fatigue": True, "abs
 LG = {
     "foot": {"xg": 1.38, "home": 1.11, "away": 0.9, "rho": -0.08, "formWeight": 0.15, "spread": 1.2},
     "tennis": {"ATP": 0.64, "WTA": 0.565, "surface": {"hard": 0.005, "clay": -0.02, "grass": 0.025}},
-    "nba": {"ortg": 111.7, "pace": 100, "efg": 0.536, "hca": 1.1, "sdMargin": 13.5, "sdTotal": 18, "prior": 12},
+    "nba": {"ortg": 111.7, "pace": 100, "efg": 0.536, "hca": 1.1, "sdMargin": 13.5, "sdTotal": 18, "prior": 12, "spread": 1.2},
     "nhl": {"goals": 3.05, "shots": 29, "sv": 0.897, "pp": 0.21, "pk": 0.79, "home": 1.028, "away": 0.972, "prior": 25, "tie": 1.4},
 }
 STATUS_WEIGHT = {"ok": 0.0, "doubt": 0.5, "out": 1.0}
@@ -259,33 +259,42 @@ def project_tennis(m, k):
 # ------------------------------------------------------------------------ NBA
 def project_nba(m, k):
     L, rw = LG["nba"], k["recentWeight"]
-    o, d, pc, lost = {}, {}, {}, {}
+    o, d, pc, lost, adj_o, adj_d = {}, {}, {}, {}, {}, {}
     for s in SIDES:
         me, ctx, n = m[s], m[s]["ctx"], known(m[s], "ortg", "drtg")
         raw = 0.85 * form(me, "ortg", rw, L["ortg"]) + 0.15 * (L["ortg"] + (form(me, "efg", rw, L["efg"]) - L["efg"]) * 170)
         o[s], d[s] = shrink(raw, L["ortg"], n, L["prior"]), shrink(form(me, "drtg", rw, L["ortg"]), L["ortg"], n, L["prior"])
         pc[s] = form(me, "pace", rw, L["pace"])
         att, dfn = absence(me["players"], k["absences"])
-        lost[s] = att
-        o[s] -= att
-        d[s] += dfn
+        lost[s], adj_o[s], adj_d[s] = att, -att, dfn
         if not k["fatigue"]:
             continue
         if ctx["b2b"]:
-            o[s] -= 1.3
-            d[s] += 0.9
+            adj_o[s] -= 1.3
+            adj_d[s] += 0.9
         elif ctx["games7d"] >= 4:
-            o[s] -= 0.6
-            d[s] += 0.4
+            adj_o[s] -= 0.6
+            adj_d[s] += 0.4
         if ctx["travelKm"] > 2000:
-            o[s] -= 0.5
+            adj_o[s] -= 0.5
     pace = pc["home"] * pc["away"] / L["pace"]
-    ph = (o["home"] + d["away"] - L["ortg"] + L["hca"]) * pace / 100
-    pa = (o["away"] + d["home"] - L["ortg"] - L["hca"]) * pace / 100
+    # Points attendus d'après la forme récente, sur terrain neutre.
+    ph, pa = ((o[s] + d[OTHER[s]] - L["ortg"]) * pace / 100 for s in SIDES)
+    hca = L["hca"] * pace / 100
+    base = m.get("ratings")
+    if base:
+        # Écart : niveau sur toute la saison, adversaires pris en compte. Total : moyenne de la saison et de la forme.
+        # Réglé sur 6 808 matchs (2015-2021), vérifié sur 5 140 autres (2021-2026).
+        h, a = m["home"]["rating"], m["away"]["rating"]
+        gap = L["spread"] * (h["att"] + a["def"] - a["att"] - h["def"])
+        mid = (ph + pa + 2 * base["mu"] + h["att"] + h["def"] + a["att"] + a["def"]) / 4
+        ph, pa, hca = mid + gap / 2, mid - gap / 2, base["home"]
+    ph += hca + (adj_o["home"] + adj_d["away"]) * pace / 100
+    pa += -hca + (adj_o["away"] + adj_d["home"]) * pace / 100
     win = phi((ph - pa) / L["sdMargin"])
 
     def scale(s):
-        return (pace / pc[s]) * (1 + 0.5 * (d[OTHER[s]] - L["ortg"]) / L["ortg"]) * (1 + min(0.06, 0.012 * lost[s])) * (0.98 if k["fatigue"] and m[s]["ctx"]["b2b"] else 1)
+        return (pace / pc[s]) * (1 + 0.5 * (d[OTHER[s]] + adj_d[OTHER[s]] - L["ortg"]) / L["ortg"]) * (1 + min(0.06, 0.012 * lost[s])) * (0.98 if k["fatigue"] and m[s]["ctx"]["b2b"] else 1)
 
     return {
         "probs": {"home": win, "draw": 0.0, "away": 1 - win}, "expected": {"home": ph, "away": pa},
@@ -369,11 +378,14 @@ def project_prop(logs, line, scale, recent):
 
 # --------------------------------------------------------- value et confiance
 def devig(inv):
-    """Retire la marge par la méthode « puissance » : p = (1 / cote) ** k, avec une somme de 1.
+    """Retire la marge du bookmaker. `inv` : 1 / cote de chaque issue.
 
-    Les bookmakers chargent davantage les grosses cotes. Une simple règle de trois les croyait trop probables :
-    6,1 % de réussite réelle pour 7,6 % annoncés sous 10 %, contre 6,8 % pour 7,2 % avec cette méthode.
+    Trois issues : méthode « puissance », p = (1 / cote) ** k, car la marge pèse surtout sur les grosses cotes
+    (football : 6,1 % de réussite réelle pour 7,6 % annoncés sous 10 %, contre 6,8 % pour 7,2 % ainsi).
+    Deux issues : règle de trois, plus juste sur 11 948 matchs NBA (2015-2026).
     """
+    if len(inv) < 3:
+        return [x / sum(inv) for x in inv]
     lo, hi = 0.3, 3.0
     for _ in range(60):
         k = (lo + hi) / 2

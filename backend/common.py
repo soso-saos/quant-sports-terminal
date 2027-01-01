@@ -78,6 +78,10 @@ class DB:
             for col in ("title", "league"):
                 self.c.execute(f"ALTER TABLE picks ADD COLUMN {col} TEXT")
             self.c.execute("PRAGMA user_version = 2")
+        if self.c.execute("PRAGMA user_version").fetchone()[0] < 3:
+            # Nouveau modèle NBA (niveau sur la saison). Seuls les matchs pas encore commencés sont repris.
+            self.c.execute("DELETE FROM picks WHERE sport='nba' AND won IS NULL AND start > ?", (iso(utcnow()),))
+            self.c.execute("PRAGMA user_version = 3")
 
     def cached(self, key, ttl):
         row = self.c.execute("SELECT at, used, body FROM cache WHERE key=?", (key,)).fetchone()

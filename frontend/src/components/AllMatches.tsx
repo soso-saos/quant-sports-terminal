@@ -1,5 +1,5 @@
 import type { Analysis, Match, Upcoming } from '../engine/types.ts'
-import { n, session, signed, time } from '../format.ts'
+import { isSignal, n, pc, session, signed, time } from '../format.ts'
 import { SportIcon } from './ui.tsx'
 
 export type Listed = { start: string; match: Match; analysis: Analysis } | { start: string; later: Upcoming }
@@ -23,16 +23,20 @@ export function AllMatches({ items, onOpen, active }: { items: Listed[]; onOpen:
             {xs.map((x) => {
               const open = 'match' in x
               const [sport, league, home, away] = open ? [x.match.sport, x.match.league, x.match.home.name, x.match.away.name] : [x.later.sport, x.later.league, x.later.home, x.later.away]
-              const best = open ? x.analysis.picks.filter((p) => !p.suspect)[0] : undefined
+              const picks = open ? x.analysis.picks : []
+              const best = picks.find(isSignal)
+              const weak = picks.some((p) => p.ev >= 0.02)
+              const fav = picks.filter((p) => p.kind === '1N2').sort((a, b) => b.p - a.p)[0]
               const body = (
                 <>
                   <span className="num w-11 shrink-0 text-[13px]">{time(x.start)}{new Date(x.start).getHours() < 8 && <span className="block font-sans text-xs text-mute">nuit</span>}</span>
                   <span className="text-mute"><SportIcon sport={sport} /></span>
-                  <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{home} – {away}</span><span className="block text-xs text-mute">{league}{best && best.ev >= 0.02 && <> · {best.label} à <span className="num">{n(best.odds, 2)}</span></>}</span></span>
+                  <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{home} – {away}</span>{fav && <span className="block text-[13px]"><span className="text-mute">Favori : </span>{fav.label} <span className="num font-semibold">{pc(fav.p)}</span></span>}<span className="block text-xs text-mute">{league}{best && <> · signal : {best.label} à <span className="num">{n(best.odds, 2)}</span></>}</span></span>
                   <span className="shrink-0 text-right text-xs">
                     {!open ? <span className="text-mute">Cotes pas encore ouvertes</span>
-                      : best && best.ev >= 0.02 ? <span className="num text-[15px] font-semibold text-up">{signed(best.ev)}</span>
-                        : x.analysis.picks.some((p) => p.suspect && p.ev >= 0.02) ? <span className="text-[#ff7d8e]">À vérifier</span>
+                      : best ? <span className="num text-[15px] font-semibold text-up">{signed(best.ev)}</span>
+                        : picks.some((p) => p.suspect && p.ev >= 0.02) ? <span className="text-[#ff7d8e]">À vérifier</span>
+                        : weak ? <span className="text-mute">Value peu fiable</span>
                           : <span className="text-mute">Pas de value</span>}
                   </span>
                 </>

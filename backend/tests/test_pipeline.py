@@ -306,7 +306,7 @@ def test_tennis_results(tmp_path):
 def test_quota_is_strict(tmp_path, monkeypatch):
     """Un mois de 31 jours, deux passages par jour plus une relance, plus de compétitions que le budget n'en permet."""
     keys = ["soccer_france_ligue_one", "soccer_epl", "basketball_nba", "icehockey_nhl", "soccer_spain_la_liga", "soccer_italy_serie_a", "tennis_atp_x", "tennis_atp_y", "tennis_wta_x", "tennis_wta_y", "soccer_germany_bundesliga"]
-    clock = {}
+    clock = {"day": 1, "hour": 7}
     now = lambda: datetime(2027, 1, clock["day"], clock["hour"], tzinfo=timezone.utc)  # noqa: E731
     monkeypatch.setattr("common.utcnow", now), monkeypatch.setattr("providers.utcnow", now)
     monkeypatch.setattr("common.time.time", lambda: now().timestamp())
@@ -418,3 +418,22 @@ def test_nhl_finals_for_idle_teams(monkeypatch):
     monkeypatch.setattr(nhl, "get", lambda path, ttl, slim: slim(landing))
     assert nhl.finals(["nhl:2026020001", "nba:1"]) == {"nhl:2026020001": [4, 3]}
     assert nhl.overtime() == {"nhl:2026020001"}
+
+
+def test_nba_ratings():
+    from providers import nba_ratings
+    now_ = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    level = {"A": 8, "B": 3, "C": 0, "D": -4, "E": -7}
+    rows, day = [], 0
+    for _ in range(12):
+        for h in level:
+            for v in level:
+                if h != v:
+                    day += 0.25
+                    rows.append({"id": len(rows), "start": iso(now_ - timedelta(days=day)), "done": True, "home_id": h, "away_id": v,
+                                 "score": [115 + level[h] / 2 - level[v] / 2 + 1, 115 + level[v] / 2 - level[h] / 2 - 1]})
+    r = nba_ratings(rows, now_)
+    net = {t: x["att"] - x["def"] for t, x in r["teams"].items()}
+    assert sorted(net, key=net.get, reverse=True) == list("ABCDE")
+    assert abs(r["mu"] - 115) < 0.5 and abs(r["home"] - 1) < 0.1 and 12 < net["A"] - net["E"] <= 15.1
+    assert nba_ratings(rows[:50], now_) is None

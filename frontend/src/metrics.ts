@@ -27,6 +27,7 @@ export function metricsFor(m: Match, recent: number): Metric[] {
       s((x) => x.ctx.longMatches, 'Matchs au set décisif', (x) => n(x), 'sur 7 jours', true),
     ],
     nba: () => [
+      s((x) => x.rating && x.rating.att - x.rating.def, 'Niveau sur la saison', (x) => `${x < 0 ? '−' : '+'}${n(Math.abs(x), 1)} pts`, 'par match, adversaires pris en compte'),
       f('ortg', 'Offensive Rating', d1, 'pts / 100 poss.'), f('drtg', 'Defensive Rating', d1, 'pts / 100 poss.', true),
       { ...f('pace', 'Pace', d1, 'poss. / match'), neutral: true }, f('efg', 'eFG %', p1, `moy. ${p1(LG.nba.efg)}`),
       s((x) => x.ctx.restDays, 'Jours de repos', (x) => n(x), 'avant le match'), s((x) => x.ctx.games7d, 'Matchs joués', (x) => n(x), 'sur 7 jours', true),

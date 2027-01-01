@@ -24,6 +24,8 @@ export const SPORT: Record<Sport, string> = { foot: 'Football', tennis: 'Tennis'
 
 /** Variation de cote depuis l'ouverture du suivi (négatif = la cote baisse). */
 export const drift = (h: { o: number }[]) => (h.length > 1 ? h[h.length - 1].o / h[0].o - 1 : 0)
+/** Même règle que le robot : value d'au moins 2 %, confiance d'au moins 45, rien de suspect. */
+export const isSignal = (p: Pick) => p.ev >= 0.02 && p.confidence >= 45 && !p.suspect
 export const isStrong = (p: Pick) => p.ev >= 0.03 && p.confidence >= 55 && !p.suspect
 
 export function alerts(m: Match) {

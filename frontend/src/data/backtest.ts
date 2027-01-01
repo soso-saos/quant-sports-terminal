@@ -4,11 +4,23 @@
  * Source : github.com/xgabora/Club-Football-Match-Data-2000-2025 (licence MIT).
  */
 export const BACKTEST = {
-  matches: 8661, signals: 10861, roi: -0.0293, margin: 0.026, hit: 0.398, expected: 0.431, blind: -0.0194, suspects: { n: 2445, roi: -0.0892 },
+  matches: 8661, signals: 10790, roi: -0.0308, margin: 0.026, hit: 0.392, expected: 0.425, blind: -0.0194, suspects: { n: 2501, roi: -0.0865 },
   brier: { old: 0.6014, model: 0.5888, market: 0.578 },
-  seasons: [['2021-2022', 2534, -0.0027], ['2022-2023', 2373, -0.008], ['2023-2024', 2337, -0.0565], ['2024-2025', 2108, -0.0159], ['2025-2026', 1441, -0.0878]] as [string, number, number][],
+  seasons: [['2021-2022', 2508, -0.0032], ['2022-2023', 2345, -0.0086], ['2023-2024', 2326, -0.0583], ['2024-2025', 2099, -0.0199], ['2025-2026', 1448, -0.0883]] as [string, number, number][],
   /** [poids du modèle, erreur de Brier sur le 1N2, rendement des signaux 2021-2024, puis 2024-2026, nombre de signaux] */
-  weights: [[0, 0.578, 0.0348, -0.109, 1110], [0.2, 0.5789, -0.0647, -0.1311, 5232], [0.35, 0.5799, -0.0407, -0.0849, 8992], [0.5, 0.5814, -0.0218, -0.0443, 10861], [0.65, 0.5832, -0.0018, -0.0397, 11116], [1, 0.5888, 0.0042, -0.0512, 9744]] as [number, number, number, number, number][],
+  weights: [[0, 0.578, 0.0304, -0.1172, 1242], [0.2, 0.5789, -0.0699, -0.1401, 5304], [0.35, 0.5799, -0.0398, -0.0906, 9027], [0.5, 0.5814, -0.0228, -0.0468, 10790], [0.65, 0.5832, -0.0044, -0.0394, 11096], [1, 0.5888, 0.0047, -0.0515, 9746]] as [number, number, number, number, number][],
   /** [probabilité annoncée, fréquence observée, nombre de prédictions] */
   calibration: [[0.071, 0.075, 777], [0.158, 0.157, 3553], [0.254, 0.254, 9742], [0.341, 0.336, 4713], [0.447, 0.46, 2919], [0.546, 0.541, 2147], [0.646, 0.649, 1281], [0.772, 0.767, 851]] as [number, number, number][],
+}
+
+/**
+ * Modèle NBA : réglé sur 6 808 matchs (2015-2021), jugé sur 5 140 autres (octobre 2021 à janvier 2026).
+ * Un seul bookmaker par match, sans blessures (données absentes) ni filtre de confiance.
+ * Source : github.com/kyleskom/NBA-Machine-Learning-Sports-Betting.
+ */
+export const BACKTEST_NBA = {
+  matches: 5140, signals: 1494, roi: -0.008, margin: 0.071, brier: { old: 0.4493, model: 0.4327, market: 0.4123 },
+  /** Matchs où les bookmakers donnent plus de 75 % au favori */
+  favourites: { n: 1494, old: 0.686, model: 0.758, market: 0.823, real: 0.817 },
+  calibration: [[0.154, 0.193, 135], [0.286, 0.289, 610], [0.431, 0.41, 1099], [0.574, 0.581, 1643], [0.719, 0.717, 1192], [0.855, 0.824, 461]] as [number, number, number][],
 }

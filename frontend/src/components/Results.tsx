@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Dataset, ResultLine, Results as Data } from '../engine/types.ts'
-import { BACKTEST as B } from '../data/backtest.ts'
+import { BACKTEST as B, BACKTEST_NBA as N } from '../data/backtest.ts'
 import { dateTime, n, pc, signed, SPORT } from '../format.ts'
 import { SportIcon } from './ui.tsx'
 
@@ -141,7 +141,20 @@ export function Results({ data }: { data: Dataset }) {
             <tbody>{B.weights.map(([w, e, a, b, k]) => <tr key={w} className="num border-t border-line/70 text-right"><td className="py-1.5 text-left">{pc(w)}{w === 0.5 && <span className="font-sans text-mute"> (réglage du site)</span>}</td><td>{n(e, 3)}</td><td className={tone(a)}>{signed(a)}</td><td className={tone(b)}>{signed(b)}</td><td className="text-mute">{n(k)}</td></tr>)}</tbody></table></div>
           <p className="mt-2 text-xs text-mute">Les bookmakers seuls se trompent le moins. Aucun réglage n’a rapporté sur les deux périodes : le site garde donc 50 %, et les signaux football ne sont pas prouvés.</p>
         </div>
-        <p className="mt-5 text-xs text-mute">Pas de test équivalent pour la NBA, la NHL et le tennis, faute de cotes passées gratuites. Seuls les résultats réels ci-dessus permettront d’en juger. Données : Club Football Match Data (xgabora), licence MIT.</p>
+        <p className="mt-5 text-xs text-mute">Données : Club Football Match Data (xgabora), licence MIT.</p>
+      </Card>
+      <Card title="Test sur le passé : NBA" aside="Vainqueur du match, octobre 2021 à janvier 2026">
+        <p className="max-w-3xl text-[13px]">Le modèle a été rejoué sur <span className="num">{n(N.matches)}</span> matchs qui n’ont pas servi à le régler. <strong className="font-semibold">Il annonce des chances réalistes, mais les bookmakers restent meilleurs :</strong> ses signaux auraient fait perdre <span className="num">{n(-N.roi * 100, 1)} %</span> des mises, avec une marge d’erreur de <span className="num">± {n(N.margin * 100, 1)}</span> points. Aucun gain n’est donc prouvé.</p>
+        <div className="mt-5 grid gap-x-10 gap-y-6 md:grid-cols-2">
+          <div><h3 className="mb-2 text-[13px] font-semibold">Quand le modèle annonce…</h3>
+            <table className="w-full text-[13px]"><thead className="text-xs text-mute"><tr><TH left>Annoncé</TH><TH>Arrivé en vrai</TH><TH>Matchs</TH></tr></thead>
+              <tbody>{N.calibration.map(([a, o, k]) => <tr key={a} className="num border-t border-line/70 text-right"><td className="py-1.5 text-left">{pc(a, 1)}</td><td>{pc(o, 1)}</td><td className="text-mute">{n(k)}</td></tr>)}</tbody></table></div>
+          <div><h3 className="mb-2 text-[13px] font-semibold">Gros favoris ({n(N.favourites.n)} matchs)</h3>
+            <table className="w-full text-[13px]"><thead className="text-xs text-mute"><tr><TH left>Chances de gagner</TH><TH>Moyenne</TH></tr></thead>
+              <tbody>{([['Ancien modèle', N.favourites.old], ['Modèle actuel', N.favourites.model], ['Bookmakers', N.favourites.market], ['Arrivé en vrai', N.favourites.real]] as [string, number][]).map(([l, v]) => <tr key={l} className="border-t border-line/70"><td className="py-1.5">{l}</td><td className="num text-right">{pc(v, 1)}</td></tr>)}</tbody></table>
+            <p className="mt-3 text-xs text-mute">Erreur de prédiction (plus bas, c’est mieux) : ancien modèle <span className="num">{n(N.brier.old, 3)}</span>, modèle actuel <span className="num">{n(N.brier.model, 3)}</span>, bookmakers <span className="num">{n(N.brier.market, 3)}</span>.</p></div>
+        </div>
+        <p className="mt-5 text-xs text-mute">Test sans les blessures, absentes des données, et avec un seul bookmaker par match. Données : NBA-Machine-Learning-Sports-Betting (kyleskom). Pas de test équivalent pour la NHL et le tennis : seuls les résultats réels permettront d’en juger.</p>
       </Card>
       {data.results && data.results.last.length > 0 && <Last r={data.results} />}
     </div>

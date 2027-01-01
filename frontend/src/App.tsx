@@ -5,7 +5,7 @@ import { DEFAULT_PARAMS, evaluate, withMyOdds } from './engine/engine.ts'
 import { mean } from './engine/math.ts'
 import { n, pc, session, signed, week } from './format.ts'
 import { useData } from './useData.ts'
-import { BACKTEST } from './data/backtest.ts'
+import { BACKTEST, BACKTEST_NBA } from './data/backtest.ts'
 import { AllMatches, type Listed } from './components/AllMatches.tsx'
 import { Drawer } from './components/Drawer.tsx'
 import { Grid, sortRows, type Row, type Sort } from './components/Grid.tsx'
@@ -147,7 +147,7 @@ export default function App() {
             </label>
           </div>
           {view === 'check' && <Note>Ces paris affichent un écart anormal avec les bookmakers, ou dépendent d’un gardien NHL non confirmé. Le plus souvent, il manque une information au modèle : composition, blessure, rotation. En football, miser dessus aurait fait perdre {n(-BACKTEST.suspects.roi * 100)} % des mises entre 2021 et 2026.</Note>}
-          {view === 'signals' && data.source === 'live' && rows.some((r) => r.match.sport === 'foot') && <Note>Football : sur {n(BACKTEST.matches)} matchs rejoués, miser sur ces signaux aurait fait perdre {n(-BACKTEST.roi * 100)} % des mises. Utilisez-les pour analyser un match, pas pour miser. <button onClick={() => setView('results')} className="underline underline-offset-2 hover:text-ink">Voir le test</button></Note>}
+          {view === 'signals' && data.source === 'live' && rows.length > 0 && <Note>Ces signaux ne sont pas prouvés. Sur les matchs passés, miser dessus aurait fait perdre {n(-BACKTEST.roi * 100, 1)} % des mises en football et {n(-BACKTEST_NBA.roi * 100, 1)} % en NBA. Utilisez-les pour analyser un match, pas pour miser. <button onClick={() => setView('results')} className="underline underline-offset-2 hover:text-ink">Voir les tests</button></Note>}
           {view === 'all' ? (listed.length ? <AllMatches items={listed} active={open?.match} onOpen={(m) => setOpen({ match: m.id, pick: '' })} /> : <p className="rounded-lg border border-line bg-card px-5 py-14 text-center text-mute">Aucun match avec ces filtres.</p>) : sorted.length ? <Grid rows={sorted} sort={sort} setSort={setSort} active={open?.match} onOpen={(r) => setOpen({ match: r.match.id, pick: r.pick.id })} /> : (
             <div className="rounded-lg border border-line bg-card px-5 py-14 text-center">
               <p className="font-medium">{view === 'check' ? 'Aucun pari à vérifier' : 'Aucun signal avec ces réglages'}</p>
