@@ -1,27 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownRight, ArrowUpRight, ShieldAlert, X } from 'lucide-react'
 import type { Analysis, Match, Params, Pick, Player, SideKey } from '../engine/types.ts'
-import { statLabel } from '../engine/engine.ts'
+import { evaluate, statLabel } from '../engine/engine.ts'
 import { mean } from '../engine/math.ts'
 import { metricsFor } from '../metrics.ts'
 import { dateTime, drift, isStrong, n, pc, signed } from '../format.ts'
 import { Badge, FormDots, Meter, Section, SportIcon } from './ui.tsx'
 import { OddsChart } from './OddsChart.tsx'
+import { OddsInput } from './OddsInput.tsx'
+
+/** Cotes saisies à la main, et la cote du site pour chaque sélection. */
+interface Mine { mine: Record<string, number>; site: Record<string, number>; onOdds: (id: string, odds: number | null) => void }
 
 const TABS = ['Synthèse', 'Face-à-face', 'Joueurs', 'Cotes'] as const
 const COLOR = { home: '#2979ff', draw: '#7c869d', away: '#d07a1c' }
 
-function PickTable({ picks }: { picks: Pick[] }) {
+function PickTable({ picks, my }: { picks: Pick[]; my: Mine }) {
+  // Tri sur la cote du site : les lignes ne bougent pas pendant la saisie.
+  const value = (p: Pick) => p.p * my.site[p.id]
   if (!picks.length) return <p className="text-[13px] text-mute">Aucune cote disponible pour ce marché.</p>
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[13px]">
-        <thead><tr className="text-right text-xs text-mute"><th className="pb-1.5 text-left font-normal">Sélection</th><th className="pl-3 font-normal">Cote</th><th className="pl-3 font-normal max-sm:hidden">Implicite</th><th className="pl-3 font-normal max-sm:hidden">Modèle</th><th className="pl-3 font-normal">Algo</th><th className="pl-3 font-normal">Value</th><th className="pl-3 font-normal">Conf.</th></tr></thead>
+        <thead><tr className="text-right text-xs text-mute"><th className="pb-1.5 text-left font-normal">Sélection</th><th className="pl-3 font-normal">Cote</th><th className="pl-3 font-normal">Ma cote</th><th className="pl-3 font-normal max-sm:hidden">Implicite</th><th className="pl-3 font-normal max-sm:hidden">Modèle</th><th className="pl-3 font-normal">Algo</th><th className="pl-3 font-normal">Value</th><th className="pl-3 font-normal">Conf.</th></tr></thead>
         <tbody>
-          {picks.map((p) => (
+          {[...picks].sort((x, y) => value(y) - value(x)).map((p) => (
             <tr key={p.id} className="border-t border-line/70 text-right">
               <td className="py-2 pr-2 text-left"><span className="font-medium">{p.label}</span><div className="text-xs text-mute">{p.detail} · {p.book}</div></td>
-              <td className="num pl-3">{n(p.odds, 2)}</td><td className="num pl-3 text-mute max-sm:hidden">{pc(p.pImplied, 1)}</td><td className="num pl-3 text-mute max-sm:hidden">{pc(p.pModel, 1)}</td><td className="num pl-3">{pc(p.p, 1)}</td>
+              <td className="num pl-3">{n(my.site[p.id], 2)}</td><td className="py-1 pl-3"><OddsInput value={my.mine[p.id]} placeholder={my.site[p.id]} label={`Ma cote pour ${p.label}`} onChange={(x) => my.onOdds(p.id, x)} /></td><td className="num pl-3 text-mute max-sm:hidden">{pc(p.pImplied, 1)}</td><td className="num pl-3 text-mute max-sm:hidden">{pc(p.pModel, 1)}</td><td className="num pl-3">{pc(p.p, 1)}</td>
               <td className={`num pl-3 font-semibold ${p.suspect ? 'text-[#ff7d8e]' : p.ev >= 0 ? 'text-up' : 'text-mute'}`}>{signed(p.ev)}</td><td className="num pl-3">{n(p.confidence)}</td>
             </tr>
           ))}
@@ -31,7 +37,7 @@ function PickTable({ picks }: { picks: Pick[] }) {
   )
 }
 
-function Summary({ m, a, pick }: { m: Match; a: Analysis; pick: Pick }) {
+function Summary({ m, a, pick, my }: { m: Match; a: Analysis; pick: Pick; my: Mine }) {
   const parts: [string, number, number][] = [['Probabilité', pick.parts.prob, 55], ['Stabilité des données', pick.parts.reliability, 25], ['Accord avec le marché', pick.parts.agreement, 20]]
   const outcomes = a.picks.filter((p) => p.kind === '1N2')
   const order: ('home' | 'draw' | 'away')[] = m.sport === 'foot' || m.h2h.draw ? ['home', 'draw', 'away'] : ['home', 'away']
@@ -42,6 +48,11 @@ function Summary({ m, a, pick }: { m: Match; a: Analysis; pick: Pick }) {
           <div><div className="text-xs text-mute">Value</div><div className={`num text-2xl font-semibold ${pick.suspect ? 'text-[#ff7d8e]' : pick.ev >= 0 ? 'text-up' : ''}`}>{signed(pick.ev)}</div></div>
           <div><div className="text-xs text-mute">Probabilité algo</div><div className="num text-2xl font-semibold">{pc(pick.p, 1)}</div></div>
           <div><div className="text-xs text-mute">Confiance</div><div className="num text-2xl font-semibold">{n(pick.confidence)} %</div></div>
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-line bg-raise px-3 py-2.5 text-[13px]">
+          <span className="font-medium">Cote de mon bookmaker</span>
+          <OddsInput value={my.mine[pick.id]} placeholder={my.site[pick.id]} label="Cote de mon bookmaker" onChange={(x) => my.onOdds(pick.id, x)} />
+          <span className="text-xs text-mute">{pick.ev >= 0 ? 'Value positive' : 'Pas de value'} à cette cote. Value nulle à <span className="num">{n(1 / pick.p, 2)}</span>.</span>
         </div>
         <p className="mt-2 text-xs text-mute">EV = {n(pick.p, 3)} × {n(pick.odds, 2)} − 1. La cote suppose {pc(pick.pImplied, 1)}, l’algo {pc(pick.p, 1)}.</p>
         {pick.suspect && <p className="mt-3 flex gap-2 rounded border border-down/40 bg-down/10 p-2.5 text-[13px]"><ShieldAlert size={16} className="mt-0.5 shrink-0 text-down" aria-hidden />Écart anormal avec le marché. Le plus souvent, il manque une information au modèle (composition, blessure, rotation).</p>}
@@ -82,7 +93,7 @@ function Summary({ m, a, pick }: { m: Match; a: Analysis; pick: Pick }) {
           </ul>
         ) : <p className="text-[13px] text-mute">Aucun ajustement : la projection vient uniquement de la forme pondérée et de l’avantage du terrain.</p>}
       </Section>
-      <Section title="Toutes les sélections du match" aside="Triées par value"><PickTable picks={a.picks} /></Section>
+      <Section title="Toutes les sélections du match" aside="Saisissez votre cote : la value se recalcule"><PickTable picks={a.picks} my={my} /></Section>
     </>
   )
 }
@@ -157,11 +168,11 @@ function PlayerRow({ p, m, side }: { p: Player; m: Match; side: SideKey }) {
   )
 }
 
-function Players({ m, a }: { m: Match; a: Analysis }) {
+function Players({ m, a, my }: { m: Match; a: Analysis; my: Mine }) {
   const props = a.picks.filter((p) => p.kind === 'PROP')
   return (
     <>
-      <Section title="Meilleurs paris joueurs"><PickTable picks={props.slice(0, 5)} /></Section>
+      <Section title="Meilleurs paris joueurs"><PickTable picks={props.slice(0, 5)} my={my} /></Section>
       {(['home', 'away'] as SideKey[]).map((s) => (
         <Section key={s} title={m[s].name} aside="Moyenne des 5 derniers matchs, écart avec les 15 derniers">
           {m[s].goalie && <p className="mb-1 flex flex-wrap items-center gap-2 text-[13px]"><span className="font-medium">{m[s].goalie!.name}</span><span className="text-mute">Gardien · {n(m[s].goalie!.svPct * 100, 1)} % d’arrêts</span><Badge tone={m[s].goalie!.confirmed ? 'up' : 'mute'}>{m[s].goalie!.confirmed ? 'Titulaire confirmé' : 'Titulaire probable'}</Badge></p>}
@@ -193,8 +204,10 @@ function Odds({ m, a }: { m: Match; a: Analysis }) {
   )
 }
 
-export function Drawer({ m, a, pick, k, onClose }: { m: Match; a: Analysis; pick: Pick; k: Params; onClose: () => void }) {
+export function Drawer({ m, a, pick, k, mine, onOdds, onClose }: { m: Match; a: Analysis; pick: Pick; k: Params; mine: Record<string, number>; onOdds: Mine['onOdds']; onClose: () => void }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>('Synthèse')
+  const site = useMemo(() => Object.fromEntries(evaluate(m, k).picks.map((p) => [p.id, p.odds])), [m, k])
+  const my = { mine, site, onOdds }
   const root = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -203,7 +216,7 @@ export function Drawer({ m, a, pick, k, onClose }: { m: Match; a: Analysis; pick
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
       if (e.key !== 'Tab' || !root.current) return
-      const els = root.current.querySelectorAll<HTMLElement>('button')
+      const els = root.current.querySelectorAll<HTMLElement>('button, input')
       const first = els[0], last = els[els.length - 1]
       if (e.shiftKey && (document.activeElement === first || document.activeElement === root.current)) { e.preventDefault(); last.focus() }
       else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
@@ -231,9 +244,9 @@ export function Drawer({ m, a, pick, k, onClose }: { m: Match; a: Analysis; pick
         </div>
         <div ref={scroller} role="tabpanel" aria-label={tab} className="flex-1 overflow-y-auto p-5">
           {m.warnings?.map((w) => <p key={w} className="mb-3 rounded border border-line bg-raise p-2.5 text-[13px]">{w}</p>)}
-          {tab === 'Synthèse' && <Summary m={m} a={a} pick={pick} />}
+          {tab === 'Synthèse' && <Summary m={m} a={a} pick={pick} my={my} />}
           {tab === 'Face-à-face' && <HeadToHead m={m} k={k} />}
-          {tab === 'Joueurs' && <Players m={m} a={a} />}
+          {tab === 'Joueurs' && <Players m={m} a={a} my={my} />}
           {tab === 'Cotes' && <Odds m={m} a={a} />}
         </div>
       </div>

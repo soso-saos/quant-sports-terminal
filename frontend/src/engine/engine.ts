@@ -6,9 +6,9 @@ export const DEFAULT_PARAMS: Params = { modelWeight: 0.5, recentWeight: 0.6, fat
 
 /** Moyennes de référence des ligues. À recalibrer chaque saison avec `run_daily.py --evaluate`. */
 export const LG = {
-  foot: { xg: 1.38, home: 1.11, away: 0.9, rho: -0.08 },
+  foot: { xg: 1.38, home: 1.11, away: 0.9, rho: -0.08, formWeight: 0.15, spread: 1.2 },
   tennis: { ATP: 0.64, WTA: 0.565, surface: { hard: 0.005, clay: -0.02, grass: 0.025 } },
-  nba: { ortg: 114.5, pace: 99.5, efg: 0.545, hca: 1.1, sdMargin: 12.4, sdTotal: 17.8 },
+  nba: { ortg: 111.7, pace: 100, efg: 0.536, hca: 1.1, sdMargin: 13.5, sdTotal: 18, prior: 12 },
   nhl: { goals: 3.05, shots: 29, sv: 0.897, pp: 0.21, pk: 0.79, home: 1.028, away: 0.972, prior: 25, tie: 1.4 },
 }
 
@@ -65,10 +65,19 @@ function projectFoot(m: Match, k: Params): Projection {
     const def = 0.8 * form(s, 'xga', k.recentWeight, L.xg) + 0.2 * form(s, 'ga', k.recentWeight, L.xg)
     return { att: shrink(att, L.xg, n) / L.xg, def: shrink(def, L.xg, n) / L.xg }
   }
-  const s = { home: strength(m.home), away: strength(m.away) }
-  const mul = { home: L.home, away: L.away }
+  /** Niveau de la saison, adversaires pris en compte, ajusté par la forme récente. */
+  const rated = (s: Side) => {
+    const n = s.form.filter((g) => g.ra !== undefined).length
+    const mix = (level: number, key: 'ra' | 'rd') => (level ** (1 - L.formWeight) * shrink(form(s, key, k.recentWeight, 1), 1, n) ** L.formWeight) ** L.spread
+    return { att: mix(s.rating!.att, 'ra'), def: mix(s.rating!.def, 'rd') }
+  }
+  // Calibré sur 8 661 matchs (2021-2026) : voir « Test sur le passé » dans l'onglet Résultats.
+  const base = m.ratings
+  const s = base ? { home: rated(m.home), away: rated(m.away) } : { home: strength(m.home), away: strength(m.away) }
+  const mu = base ? base.mu : L.xg
+  const mul = base ? { home: base.home, away: 1 / base.home } : { home: L.home, away: L.away }
   const lam = { home: 0, away: 0 }
-  for (const side of ['home', 'away'] as SideKey[]) lam[side] = L.xg * s[side].att * s[OTHER[side]].def * mul[side]
+  for (const side of ['home', 'away'] as SideKey[]) lam[side] = mu * s[side].att * s[OTHER[side]].def * mul[side]
 
   for (const side of ['home', 'away'] as SideKey[]) {
     const opp = OTHER[side]
@@ -165,7 +174,7 @@ function projectNba(m: Match, k: Params): Projection {
     const n = s.form.length
     const o = 0.85 * form(s, 'ortg', k.recentWeight, L.ortg) + 0.15 * (L.ortg + (form(s, 'efg', k.recentWeight, L.efg) - L.efg) * 170)
     return {
-      o: shrink(o, L.ortg, n), d: shrink(form(s, 'drtg', k.recentWeight, L.ortg), L.ortg, n),
+      o: shrink(o, L.ortg, n, L.prior), d: shrink(form(s, 'drtg', k.recentWeight, L.ortg), L.ortg, n, L.prior),
       pace: form(s, 'pace', k.recentWeight, L.pace),
     }
   }
@@ -297,6 +306,18 @@ function formReliability(m: Match): number {
     return 0.5 * Math.min(1, xs.length / 15) + 0.5 * (1 - drift)
   }
   return (one(m.home) + one(m.away)) / 2
+}
+
+/** Remplace les cotes par celles saisies à la main et recalcule la value. */
+export function withMyOdds(a: Analysis, mine: Record<string, number>): Analysis {
+  if (!a.picks.some((p) => mine[p.id])) return a
+  const picks = a.picks.map((p) => {
+    const odds = mine[p.id]
+    if (!odds) return p
+    const ev = p.p * odds - 1
+    return { ...p, odds, ev, book: 'votre cote', mine: true, pImplied: 1 / odds, suspect: ev > VALUE_WARN || Math.abs(p.pModel - p.pMarket) > 0.15 }
+  })
+  return { ...a, picks: picks.sort((x, y) => y.ev - x.ev) }
 }
 
 const VALUE_WARN = 0.12

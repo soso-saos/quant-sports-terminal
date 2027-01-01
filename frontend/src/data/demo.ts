@@ -205,7 +205,16 @@ export function buildDemo(now = new Date()): Dataset {
   const team = (sport: Sport, rows: Row[]) => rows.forEach(([league, day, hour, h, hs, hq, a, as, aq], i) => {
     const home = side(sport, h, hs, hq), away = side(sport, a, as, aq)
     away.ctx.travelKm = Math.round(sport === 'foot' ? 250 + 900 * r() : 400 + 3200 * r())
-    matches.push(finish({ id: `${sport}-${i}`, sport, league, start: date(day, hour), home, away, h2h: {}, props: [] }))
+    const match: Match = { id: `${sport}-${i}`, sport, league, start: date(day, hour), home, away, h2h: {}, props: [] }
+    // Un match sur deux sans notes d'équipe : les deux calculs possibles du moteur restent testés.
+    if (sport === 'foot' && i % 2 === 0) {
+      match.ratings = { mu: 1.4, home: 1.07 }
+      for (const [s, q] of [[home, hq], [away, aq]] as const) {
+        s.rating = { att: round(Math.exp(0.28 * q), 3), def: round(Math.exp(-0.24 * q), 3) }
+        s.form = s.form.map((x) => ({ ...x, ra: round(x.xgf! / 1.38, 3), rd: round(x.xga! / 1.38, 3) }))
+      }
+    }
+    matches.push(finish(match))
   })
   team('foot', FOOT)
   TENNIS.forEach(([league, day, hour, tour, surface, h, hq, a, aq], i) => {

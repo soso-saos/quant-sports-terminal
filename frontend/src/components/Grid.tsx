@@ -25,6 +25,7 @@ function Alerts({ m, pick }: { m: Match; pick: Pick }) {
       {a.doubt > 0 && <Badge tone="mute" title="Joueurs incertains">{a.doubt} incert.</Badge>}
       {a.b2b.map((x) => <Badge key={x} tone="down" title={`${x} joue pour le 2e soir de suite`}>B2B {x}</Badge>)}
       {pick.suspect && <Badge tone="down" title="Écart anormal avec le marché : vérifier compositions et blessures"><TriangleAlert size={11} aria-hidden />À vérifier</Badge>}
+      {pick.mine && <Badge tone="info" title="Value calculée avec la cote que vous avez saisie">Ma cote</Badge>}
       {drift(pick.history) <= -0.06 && <Badge tone="info" title="La cote baisse depuis le début du suivi">Cote en baisse</Badge>}
     </>
   )

@@ -1,6 +1,6 @@
 # Mise en ligne sur GitHub, pas à pas
 
-Résultat : un site à l'adresse `https://PSEUDO.github.io/quant-sports-terminal/`, mis à jour chaque matin, pour 0 €.
+Résultat : un site à l'adresse `https://PSEUDO.github.io/quant-sports-terminal/`, mis à jour matin et soir, pour 0 €.
 
 Il faut un compte GitHub, [Git](https://git-scm.com/downloads) et une clé [The Odds API](https://the-odds-api.com) (offre Free).
 Remplacer `PSEUDO` par votre nom d'utilisateur GitHub.
@@ -60,9 +60,9 @@ Le résumé du passage (matchs, crédits consommés, alertes) s'affiche en bas d
 
 ## Ensuite
 
-- **Chaque matin** : tout est automatique. GitHub démarre parfois les tâches planifiées avec du retard.
-- **Heure d'été** : `0 7 * * *` est en UTC, donc 09:00 à Paris à partir du 28 mars 2027. Pour rester à 08:00, utiliser les deux lignes en commentaire en haut de `.github/workflows/update-and-deploy.yml`.
-- **Modifier le code** : le robot commite chaque jour, il faut donc récupérer ses commits d'abord.
+- **Chaque matin et chaque soir** : tout est automatique. Le passage du soir actualise les cotes NBA et NHL. GitHub démarre parfois les tâches planifiées avec du retard.
+- **Heure d'été** : `0 7 * * *` est en UTC, donc 09:00 à Paris à partir du 28 mars 2027. Pour rester à 08:00, remplacer 7 par 6 en haut de `.github/workflows/update-and-deploy.yml`.
+- **Modifier le code** : le robot commite deux fois par jour, il faut donc récupérer ses commits d'abord.
 
 ```bash
 git pull --rebase
@@ -71,7 +71,7 @@ git commit -m "Ma modification"
 git push
 ```
 
-Puis relancer le workflow à la main pour publier. Une relance le même jour ne coûte aucun crédit.
+Puis relancer le workflow à la main pour publier. Une relance dans les 6 heures ne coûte aucun crédit.
 
 ## En cas de problème
 

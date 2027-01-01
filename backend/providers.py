@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import csv
 import io
+from calendar import monthrange
 from collections import defaultdict
 from datetime import timedelta
 from statistics import mean
@@ -32,7 +33,7 @@ class OddsApi:
         "foot": {"player_shots_on_target": "sot"},
     }
 
-    def __init__(self, http, key, regions="fr", daily=15, monthly=480, reserve=10):
+    def __init__(self, http, key, regions="fr", daily=20, monthly=480, reserve=10):
         self.http, self.key, self.regions = http, key, regions
         self.daily, self.monthly, self.reserve = daily, monthly, reserve
         self.remaining = None
@@ -49,22 +50,40 @@ class OddsApi:
             self.remaining = float(left)
 
     def allowance(self):
-        """Crédits encore dépensables aujourd'hui, selon les trois garde-fous."""
-        db = self.http.db
-        left = min(self.daily - db.spent("odds-credits"), self.monthly - db.spent("odds-credits", month=True))
+        """Crédits encore dépensables maintenant, selon les garde-fous : jour, mois, solde, passage du soir."""
+        db, now = self.http.db, utcnow()
+        day, month = db.spent("odds-credits"), self.monthly - db.spent("odds-credits", month=True)
+        # On garde de quoi finir le mois : 12 crédits pour chaque jour restant.
+        later = 12 * (monthrange(now.year, now.month)[1] - now.day)
+        left = min(self.daily - day, month, max(month - later, 12 - day))
+        if now.hour < 14:
+            left -= 4  # réservés aux cotes NBA et NHL du soir
         return left if self.remaining is None else min(left, self.remaining - self.reserve)
 
-    def _paid(self, path, cost, **params):
-        """Appel facturé. Une réponse déjà obtenue aujourd'hui est resservie sans rien consommer."""
+    def freshness(self, sport_key):
+        """Durée de validité des cotes déjà payées.
+
+        NBA et NHL : 6 h, pour que le passage du soir les actualise avant les matchs de la nuit.
+        Football : 3 jours tant qu'aucun match n'a lieu dans les 3 jours, sinon la journée.
+        """
+        if sport_key in ("basketball_nba", "icehockey_nhl"):
+            return min(6 * HOUR, since_midnight())
+        if sport_key.startswith("soccer_") and not self._soon(self._free(f"/{sport_key}/events", ttl=3 * HOUR), 3):
+            return 3 * DAY
+        return since_midnight()
+
+    def _paid(self, path, cost, ttl=None, **params):
+        """Appel facturé. Une réponse encore fraîche est resservie sans rien consommer."""
+        ttl = ttl or since_midnight()
         url, params = f"{self.BASE}{path}", {"apiKey": self.key, **params}
-        hit = self.http.db.cached(self.http.key(url, params), since_midnight())
+        hit = self.http.db.cached(self.http.key(url, params), ttl)
         if hit is not None:
             return hit
         if cost > self.allowance():
             raise ProviderError(f"The Odds API : plafond de {self.daily} crédits par jour atteint, {path.split('/')[1]} ignoré")
         self.http.last_headers.pop("odds", None)
         try:
-            body = self.http.get("odds", url, params, ttl=since_midnight())
+            body = self.http.get("odds", url, params, ttl=3 * DAY if path.startswith("/soccer_") else DAY, fresh=True)
         except ProviderError:
             self.http.db.spend("odds-credits", cost)  # par prudence : l'appel a pu être facturé
             raise
@@ -86,7 +105,7 @@ class OddsApi:
         for sport, key, markets in wanted:
             for k in [x for x in active if x == key or (key.endswith("*") and x.startswith(key[:-1]))]:
                 cost = len(markets.split(",")) * len(self.regions.split(","))
-                paid = self.http.db.cached(self.http.key(f"{self.BASE}/{k}/odds", self._odds_params(markets)), since_midnight()) is not None
+                paid = self.http.db.cached(self.http.key(f"{self.BASE}/{k}/odds", self._odds_params(markets)), self.freshness(k)) is not None
                 if not paid and not self._soon(self._free(f"/{k}/events", ttl=3 * HOUR), days):
                     continue
                 if not paid and cost > budget:
@@ -103,7 +122,7 @@ class OddsApi:
 
     def events(self, sport_key, days, markets="h2h,totals"):
         cost = len(markets.split(",")) * len(self.regions.split(","))
-        return self._soon(self._paid(f"/{sport_key}/odds", cost, **self._odds_params(markets)), days)
+        return self._soon(self._paid(f"/{sport_key}/odds", cost, self.freshness(sport_key), **self._odds_params(markets)), days)
 
     def props(self, sport, sport_key, event_id):
         stats = self.PROP_STATS.get(sport)
@@ -222,7 +241,9 @@ def espn_games(http, path, back, ahead):
     # Un appel par mois : depuis septembre 2026, ESPN refuse les plages de dates (HTTP 400).
     year, month = lo.year, lo.month
     while (year, month) <= (hi.year, hi.month):
-        for g in http.get("espn", f"{ESPN}/{path}/scoreboard", {"dates": f"{year}{month:02d}", "limit": 1000}, ttl=since_midnight(), slim=slim):
+        # Un mois terminé depuis deux semaines ne change plus : gardé en mémoire définitivement.
+        closed = (now - timedelta(days=14)).strftime("%Y%m") > f"{year}{month:02d}"
+        for g in http.get("espn", f"{ESPN}/{path}/scoreboard", {"dates": f"{year}{month:02d}", "limit": 1000}, ttl=None if closed else since_midnight(), slim=slim):
             if lo <= parse_dt(g["start"]) <= hi:
                 rows[g["id"]] = g
         year, month = (year + 1, 1) if month == 12 else (year, month + 1)
@@ -264,6 +285,7 @@ class Football:
     HOST = "v3.football.api-sports.io"
     LEAGUES = {"soccer_france_ligue_one": 61, "soccer_epl": 39, "soccer_spain_la_liga": 140, "soccer_italy_serie_a": 135, "soccer_germany_bundesliga": 78}
     DONE = {"FT", "AET", "PEN"}
+    ratios = {}  # performance par match corrigée de l'adversaire, remplie par EspnFootball
 
     def __init__(self, api, all_competitions=False):
         self.api, self.all_comp, self.games = api, all_competitions, {}
@@ -329,6 +351,7 @@ class Football:
                 proxy |= approx
                 if xg is not None:
                     row[key] = round(xg, 2)
+            row.update(self.ratios.get((g["id"], tid), {}))
             form.append(row)
             for p in d["players"].get(str(tid), []):
                 if p["min"] > 0:
@@ -396,6 +419,56 @@ class Football:
     def finals(self, _refs=()):
         return {f"foot:{i}": g["score"] for i, g in self.games.items() if g["done"]}
 
+    def calendar(self):
+        return [(f"foot:{i}", g["league"], g) for i, g in self.games.items() if g["league"] != "Coupe d'Europe"]
+
+
+def football_ratings(rows, now, days=400, half_life=300, prior=1.5, goals_weight=0.5):
+    """Niveau d'attaque et de défense de chaque équipe d'un championnat, adversaires pris en compte.
+
+    Chaque match compte moitié buts, moitié xG estimés par les tirs, et pèse moins en vieillissant.
+    Réglages choisis sur 2021-2024 et vérifiés sur 2024-2026 (8 661 matchs des cinq grands championnats).
+    Retourne ({mu, home, teams: {id: {att, def}}}, {(match, équipe): {ra, rd}}).
+    """
+    games = []
+    for g in rows:
+        age = (now - parse_dt(g["start"])).total_seconds() / 86400
+        if g["done"] and 0 < age <= days:
+            xg = []
+            for t in (g["home_id"], g["away_id"]):
+                st = g["stats"].get(t) or {}
+                on, total = st.get("shotsOnTarget"), st.get("totalShots")
+                xg.append(None if on is None or total is None else Football._xg({"Shots on Goal": float(on), "Total Shots": float(total)})[0])
+            games.append((g, age, g["score"], xg))
+    if len(games) < 60:
+        return None, {}
+    shot = [(s, x) for _, _, s, x in games if None not in x]
+    ratio = sum(map(sum, (s for s, _ in shot))) / (sum(map(sum, (x for _, x in shot))) or 1)
+    data = []
+    for g, age, score, xg in games:
+        val = [s if None in xg else goals_weight * s + (1 - goals_weight) * ratio * x for s, x in zip(score, xg)]
+        data.append((g["id"], g["home_id"], g["away_id"], val[0], val[1], 0.5 ** (age / half_life)))
+    sh, sa, sw = (sum(f(d) for d in data) for f in (lambda d: d[5] * d[3], lambda d: d[5] * d[4], lambda d: d[5]))
+    hm, mu = (sh / sa) ** 0.5, (sh + sa) / (2 * sw)
+    teams = {t for d in data for t in d[1:3]}
+    # Promus : absents la saison précédente, ils partent d'un niveau plus faible que la moyenne.
+    known = {t for g, age, *_ in games if age > 150 for t in (g["home_id"], g["away_id"])} or teams
+    pa, pd = ({t: 1 if t in known else x for t in teams} for x in (0.75, 1.25))
+    att, dfn = dict.fromkeys(teams, 1.0), dict.fromkeys(teams, 1.0)
+    for _ in range(12):
+        for out, other, mine, prior_of in ((att, dfn, 0, pa), (dfn, att, 1, pd)):
+            num, den = ({t: prior * mu * (prior_of[t] if k == 0 else 1) for t in teams} for k in (0, 1))
+            for _, h, a, x, y, w in data:
+                for t, o, v, adv in ((h, a, (x, y)[mine], (hm, 1 / hm)[mine]), (a, h, (y, x)[mine], (1 / hm, hm)[mine])):
+                    num[t] += w * v
+                    den[t] += w * mu * other[o] * adv
+            out.update({t: num[t] / den[t] for t in teams})
+    ratios = {}
+    for i, h, a, x, y, _ in data:
+        ratios[i, h] = {"ra": round(x / (mu * dfn[a] * hm), 3), "rd": round(y / (mu * att[a] / hm), 3)}
+        ratios[i, a] = {"ra": round(y / (mu * dfn[h] / hm), 3), "rd": round(x / (mu * att[h] * hm), 3)}
+    return {"mu": round(mu, 4), "home": round(hm, 4), "teams": {t: {"att": round(att[t], 4), "def": round(dfn[t], 4)} for t in teams}}, ratios
+
 
 class EspnFootball(Football):
     """Même calcul qu'avec API-Football, à partir des données publiques d'ESPN : gratuit et sur la saison en cours."""
@@ -405,7 +478,7 @@ class EspnFootball(Football):
     CUPS = ("uefa.champions", "uefa.europa", "uefa.europa.conf")
 
     def __init__(self, http):
-        self.http, self.games, self.leagues = http, {}, {}
+        self.http, self.games, self.leagues, self.ratios, self.ratings = http, {}, {}, {}, {}
 
     def schedule(self, sport_key):
         if not self.games:  # les coupes d'Europe comptent dans la forme et la fatigue
@@ -416,9 +489,11 @@ class EspnFootball(Football):
                     log.warning("Coupe d'Europe ignorée : %s", e)
         if sport_key not in self.leagues:
             path, label = self.PATHS[sport_key]
-            rows = {i: {**g, "league": label, "path": path} for i, g in espn_games(self.http, f"soccer/{path}", 150, 8).items()}
+            rows = {i: {**g, "league": label, "path": path} for i, g in espn_games(self.http, f"soccer/{path}", 400, 8).items()}
             self.games.update(rows)
             self.leagues[sport_key] = list(rows.values())
+            self.ratings[sport_key], ratios = football_ratings(self.leagues[sport_key], utcnow())
+            self.ratios.update(ratios)
         return self.leagues[sport_key]
 
     def pool(self, tid, rows):
@@ -426,6 +501,16 @@ class EspnFootball(Football):
 
     def injuries(self, g, sport_key):
         return []
+
+    def build(self, event, sport_key, aliases):
+        match = super().build(event, sport_key, aliases)
+        base = self.ratings.get(sport_key)
+        g = match and self.games[match["ref"].split(":")[1]]
+        if g and base and {g["home_id"], g["away_id"]} <= set(base["teams"]):
+            match["ratings"] = {"mu": base["mu"], "home": base["home"]}
+            for s in ("home", "away"):
+                match[s]["rating"] = base["teams"][g[f"{s}_id"]]
+        return match
 
     def notes(self):
         return ["Blessures non fournies gratuitement pour le football : vérifiez les compositions."]
@@ -559,6 +644,9 @@ class Nba:
 
     def finals(self, _refs=()):
         return {f"nba:{g['id']}": g["score"] for g in self.games if g["done"]}
+
+    def calendar(self):
+        return [(f"nba:{g['id']}", "NBA", g) for g in self.games]
 
 
 class EspnNba(Nba):
@@ -750,6 +838,18 @@ class Nhl:
 
     def finals(self, _refs=()):
         return {f"nhl:{i}": g["score"] for i, g in self.games.items() if g["done"]}
+
+    def calendar(self):
+        """Toute la semaine, y compris les équipes dont aucune cote n'est encore ouverte."""
+        teams = self._teams()
+        slim = lambda d: [{"id": g["id"], "start": g["startTimeUTC"], "done": g["gameState"] in self.DONE, "home": g["homeTeam"]["abbrev"], "away": g["awayTeam"]["abbrev"]} for day in d["gameWeek"] for g in day["games"] if g["gameType"] in (2, 3)]  # noqa: E731
+        try:
+            week = self.get("/schedule/now", 3 * HOUR, slim)
+        except (ProviderError, KeyError):
+            week = []
+        rows = {g["id"]: g for g in self.games.values()}
+        rows.update({g["id"]: {**g, "start": iso(parse_dt(g["start"])), "home": teams.get(g["home"], g["home"]), "away": teams.get(g["away"], g["away"])} for g in week})
+        return [(f"nhl:{i}", "NHL", g) for i, g in rows.items()]
 
     def overtime(self):
         return {f"nhl:{i}" for i, g in self.games.items() if g["done"] and g["ot"]}

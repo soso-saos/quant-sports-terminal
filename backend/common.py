@@ -72,6 +72,12 @@ class DB:
             self.c.execute("DELETE FROM picks WHERE sport='nhl'")
             self.c.execute("DELETE FROM odds WHERE qid LIKE 'nhl-%'")
             self.c.execute("PRAGMA user_version = 1")
+        if self.c.execute("PRAGMA user_version").fetchone()[0] < 2:
+            # Nouveau modèle football (niveau des adversaires) : on repart de zéro pour juger le bon modèle.
+            self.c.execute("DELETE FROM picks WHERE sport IN ('foot', 'nba') AND won IS NULL")
+            for col in ("title", "league"):
+                self.c.execute(f"ALTER TABLE picks ADD COLUMN {col} TEXT")
+            self.c.execute("PRAGMA user_version = 2")
 
     def cached(self, key, ttl):
         row = self.c.execute("SELECT at, used, body FROM cache WHERE key=?", (key,)).fetchone()
@@ -108,9 +114,9 @@ class DB:
             self.c.execute("VACUUM")
 
     def snapshot(self, qid, odds):
-        """Enregistre la cote du jour et renvoie l'historique complet de cette sélection."""
+        """Enregistre la cote (un relevé le matin, un le soir) et renvoie l'historique complet de cette sélection."""
         now = utcnow()
-        self.c.execute("REPLACE INTO odds VALUES(?,?,?,?)", (qid, now.strftime("%Y-%m-%d"), iso(now), odds))
+        self.c.execute("REPLACE INTO odds VALUES(?,?,?,?)", (qid, now.strftime("%Y-%m-%d") + ("s" if now.hour >= 14 else ""), iso(now), odds))
         return [{"t": t, "o": o} for t, o in self.c.execute("SELECT at, odds FROM odds WHERE qid=? ORDER BY day", (qid,))]
 
 
@@ -129,10 +135,10 @@ class Http:
         """La clé d'API n'entre jamais dans la clé de cache : la base est publique."""
         return f"{url}?{json.dumps({k: v for k, v in (params or {}).items() if k.lower() != 'apikey'}, sort_keys=True)}"
 
-    def get(self, name, url, params=None, headers=None, ttl=0, check=None, slim=None, text=False):
-        """ttl en secondes, None = permanent. `slim` réduit la réponse à l'utile avant de la mettre en cache."""
+    def get(self, name, url, params=None, headers=None, ttl=0, check=None, slim=None, text=False, fresh=False):
+        """ttl en secondes, None = permanent. `slim` réduit la réponse à l'utile avant de la mettre en cache. `fresh` ignore le cache."""
         key = self.key(url, params)
-        if ttl is None or ttl > 0:
+        if not fresh and (ttl is None or ttl > 0):
             hit = self.db.cached(key, ttl)
             if hit is not None:
                 return hit

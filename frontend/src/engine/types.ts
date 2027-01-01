@@ -10,6 +10,8 @@ export interface Game {
   res: 'W' | 'D' | 'L'
   // Football
   xgf?: number; xga?: number; gf?: number; ga?: number
+  /** Football : performance corrigée du niveau de l’adversaire (1 = attendu) */
+  ra?: number; rd?: number
   // Tennis : 1res balles, pts gagnés sur 1re / 2e, pts gagnés au retour, balles de break sauvées
   fi?: number; fsw?: number; ssw?: number; rpw?: number; bps?: number
   // NBA
@@ -44,6 +46,8 @@ export interface Side {
   form: Game[]
   ctx: Context
   players: Player[]
+  /** Football : niveau sur la saison, adversaires pris en compte (1 = moyenne du championnat) */
+  rating?: { att: number; def: number }
   /** NHL */
   goalie?: { name: string; svPct: number; confirmed: boolean }
   pp?: number
@@ -71,9 +75,18 @@ export interface Match {
   totals?: { line: number; over: Quote; under: Quote }
   props: PropLine[]
   warnings?: string[]
+  /** Football : buts moyens par équipe et avantage du terrain du championnat */
+  ratings?: { mu: number; home: number }
 }
 
-export interface Dataset { source: 'demo' | 'live'; generatedAt: string; matches: Match[] }
+/** Match au calendrier dont les cotes ne sont pas encore ouvertes. */
+export interface Upcoming { sport: Sport; league: string; start: string; home: string; away: string }
+
+export interface ResultLine { sport: Sport | 'all'; n: number; model: number | null; market: number | null; signals: number; won: number; expected: number; profit: number; clv: number | null }
+export interface Settled { start: string; sport: Sport; league: string | null; title: string | null; label: string; odds: number; p: number; won: 0 | 1 }
+export interface Results { since: string | null; pending: number; sports: ResultLine[]; curve: { d: string; v: number }[]; last: Settled[] }
+
+export interface Dataset { source: 'demo' | 'live'; generatedAt: string; matches: Match[]; upcoming?: Upcoming[]; results?: Results }
 
 export interface Params {
   /** Poids du modèle face au marché (0 = on croit le marché, 1 = on croit le modèle) */
@@ -103,6 +116,8 @@ export interface Pick {
   confidence: number
   parts: { prob: number; reliability: number; agreement: number; penalty: number }
   suspect: boolean
+  /** Cote saisie à la main */
+  mine?: boolean
   player?: string
 }
 

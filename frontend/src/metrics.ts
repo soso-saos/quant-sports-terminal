@@ -15,6 +15,7 @@ export function metricsFor(m: Match, recent: number): Metric[] {
   const d2 = (x: number) => n(x, 2)
   const all: Metric[] = {
     foot: () => [
+      s((x) => x.rating?.att, 'Niveau d’attaque', d2, '1 = moyenne, adversaires pris en compte'), s((x) => x.rating?.def, 'Niveau de défense', d2, 'plus bas = meilleur', true),
       f('xgf', 'xG créés', d2, `moy. ${d2(LG.foot.xg)}`), f('xga', 'xG concédés', d2, `moy. ${d2(LG.foot.xg)}`, true),
       f('gf', 'Buts marqués', d2, 'par match'), f('ga', 'Buts encaissés', d2, 'par match', true),
       s((x) => x.ctx.restDays, 'Jours de repos', (x) => n(x), 'avant le match'),

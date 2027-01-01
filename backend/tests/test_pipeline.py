@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import engine  # noqa: E402
+import providers  # noqa: E402
 import run_daily  # noqa: E402
 from common import DB, Http, iso, person_match, similarity, utcnow  # noqa: E402
 from providers import EspnNba, Nhl, OddsApi, TmlTennis  # noqa: E402
@@ -78,6 +79,9 @@ def nhl(path):
         t = m[1]
         g = lambda i, d, h, a, done: {"id": i, "gameType": 2, "startTimeUTC": T(d), "gameState": "OFF" if done else "FUT", "homeTeam": {"abbrev": h, **({"score": 4} if done else {})}, "awayTeam": {"abbrev": a, **({"score": 2} if done else {})}}  # noqa: E731
         return {"games": [g(1000 * ab[t] + i, 1 - 1 - 2 * i, t, "BUF", True) for i in range(16)] + [g(77, 1, "MTL", "STL", False)]}
+    if path == "/schedule/now":
+        row = lambda i, d, h, a: {"id": i, "gameType": 2, "startTimeUTC": T(d), "gameState": "FUT", "homeTeam": {"abbrev": h}, "awayTeam": {"abbrev": a}}  # noqa: E731
+        return {"gameWeek": [{"games": [row(77, 1, "MTL", "STL"), row(78, 3, "BUF", "MTL")]}]}
     if m := re.match(r"/club-stats/(\w+)/now", path):
         return {"goalies": [{"firstName": {"default": "Al"}, "lastName": {"default": n}, "gamesStarted": s, "saves": 900, "shotsAgainst": 1000} for n, s in (("Mask", 20), ("Pad", 8))]}
     gid, what = re.match(r"/gamecenter/(\d+)/(.+)", path).groups()
@@ -116,8 +120,8 @@ def espn(path, p):
             "status": {"period": period, "type": {"name": "STATUS_FULL_TIME" if done else "STATUS_SCHEDULED", "completed": done}},
             "competitors": [comp(*h, "home", 3 if done else 0, shots if done else []), comp(*a, "away", 1 if done else 0, shots if done else [])]}]}
     if path.endswith("/scoreboard"):
-        lo, hi = p["dates"].split("-")
-        inside = lambda g: lo <= g["date"][:10].replace("-", "") <= hi  # noqa: E731
+        assert re.fullmatch(r"\d{6}|\d{8}", p["dates"]), "ESPN refuse les plages de dates (HTTP 400)"
+        inside = lambda g: g["date"][:10].replace("-", "").startswith(p["dates"])  # noqa: E731
         if path.startswith("/soccer/fra.1"):
             P, L, N = ("160", "Paris Saint-Germain"), ("167", "Lyon"), ("2502", "Nice")
             gs = [game(1000 + i, -2 - 4 * (i // 2), P if i % 2 else L, N, True) for i in range(30)] + [game(1, 1, P, L, False)]
@@ -251,7 +255,7 @@ def test_full_run(tmp_path, monkeypatch, caplog):
 
     # Relance le même jour : tout est en cache, aucun crédit ni requête API-Sports.
     n, credits = len(s.calls), s.credits
-    assert credits <= 15
+    assert credits <= 20
     assert run(tmp_path, monkeypatch, s)[0] == 0
     assert s.credits == credits and not [u for u in s.calls[n:] if "api-sports" in u]
 
@@ -263,7 +267,10 @@ def test_free_tier(tmp_path, monkeypatch, caplog):
     code, data = run(tmp_path, monkeypatch, s, API_TENNIS_KEY="", PROPS_MAX_EVENTS="0")
     ms = {m["sport"]: m for m in data["matches"]}
     assert code == 0 and set(ms) == {"foot", "tennis", "nba", "nhl"}, caplog.text
-    assert "ignoré" not in caplog.text and "Free plans" in caplog.text
+    assert "ignoré" not in caplog.text and "Free plans" in caplog.text and "incomplet" not in caplog.text
+    # Le calendrier signale les matchs sans cote, jamais ceux déjà chargés.
+    assert [(g["home"], g["away"]) for g in data["upcoming"] if g["sport"] == "nhl"] == [("Buffalo Sabres", "Montréal Canadiens")]
+    assert data["results"]["sports"][0]["n"] == 0
     assert s.credits == 2 + 2 + 2 + 1  # foot, NBA, NHL à 2 marchés, tennis à 1
     assert len([u for u in s.calls if "api-sports" in u]) <= 2
 
@@ -283,7 +290,7 @@ def test_free_tier(tmp_path, monkeypatch, caplog):
     assert t["home"]["ctx"]["longMatches"] == 1 and "totals" not in t
     for m in data["matches"]:
         assert abs(sum(engine.evaluate(m)["probs"].values()) - 1) < 1e-9
-    assert "crédits aujourd'hui (plafond 15)" in (tmp_path / "summary.md").read_text()
+    assert "crédits aujourd'hui (plafond 20)" in (tmp_path / "summary.md").read_text()
 
     # La base est publique : aucune clé ni fichier TennisMyLife brut ne doit s'y trouver.
     raw = (tmp_path / "t.db").read_bytes()
@@ -296,34 +303,58 @@ def test_tennis_results(tmp_path):
     assert p.finals([ref, "nba:1"]) == {ref: (0, 2)}
 
 
-def test_quota_is_strict(tmp_path):
-    """31 jours avec plus de compétitions que le budget n'en permet : jamais plus de 15 par jour ni 500 par mois."""
+def test_quota_is_strict(tmp_path, monkeypatch):
+    """Un mois de 31 jours, deux passages par jour plus une relance, plus de compétitions que le budget n'en permet."""
     keys = ["soccer_france_ligue_one", "soccer_epl", "basketball_nba", "icehockey_nhl", "soccer_spain_la_liga", "soccer_italy_serie_a", "tennis_atp_x", "tennis_atp_y", "tennis_wta_x", "tennis_wta_y", "soccer_germany_bundesliga"]
-    ev = [{"id": "e", "commence_time": T(1), "home_team": "A", "away_team": "B", "bookmakers": []}]
+    clock = {}
+    now = lambda: datetime(2027, 1, clock["day"], clock["hour"], tzinfo=timezone.utc)  # noqa: E731
+    monkeypatch.setattr("common.utcnow", now), monkeypatch.setattr("providers.utcnow", now)
+    monkeypatch.setattr("common.time.time", lambda: now().timestamp())
 
     class Many(Session):
         def get(self, url, params=None, **_):
+            ev = [{"id": "e", "commence_time": iso(now() + timedelta(days=1)), "home_team": "A", "away_team": "B", "bookmakers": []}]
             if url.endswith("/odds"):
                 cost = len(params["markets"].split(","))
                 self.credits += cost
+                self.paid.append(url.split("/")[-2])
                 return Response(ev, cost=cost)
             return Response(ev if url.endswith("/events") else [{"key": k, "active": True} for k in keys], cost=0)
     db, total = DB(tmp_path / "q.db"), 0
-    for day in range(31):
+    for day in range(1, 32):
         s = Many()
-        for _ in range(3):  # trois lancements le même jour
+        s.paid = []
+        for hour in (7, 8, 17):
+            clock.update(day=day, hour=hour)
             odds = OddsApi(Http(db, s, lambda _: None), "k")
-            plan, skipped = odds.plan(run_daily.PRIORITY, 7)
+            plan, _ = odds.plan(run_daily.PRIORITY, 7)
             for _sport, k, markets in plan:
                 odds.events(k, 7, markets)
-        assert 14 <= s.credits <= 15 and "soccer_germany_bundesliga" in skipped
-        assert {k for _, k, _ in plan} >= {"soccer_france_ligue_one", "soccer_epl", "basketball_nba", "icehockey_nhl"}
+        assert 12 <= s.credits <= 20 and s.paid.count("basketball_nba") == s.paid.count("icehockey_nhl") == 2, (day, s.paid)
         total += s.credits
-        db.c.execute("UPDATE usage SET day = ? WHERE day = ?", (f"{NOW:%Y-%m}-x{day}", f"{datetime.now(timezone.utc):%Y-%m-%d}"))
-        db.c.execute("DELETE FROM cache")
-        if db.spent("odds-credits", month=True) > 465:
-            break
-    assert total <= 480
+    assert 460 <= total <= 480
+
+
+def test_football_is_not_refreshed_for_nothing(tmp_path, monkeypatch):
+    odds = OddsApi(Http(DB(tmp_path / "f.db"), Session(), lambda _: None), "k")
+    monkeypatch.setattr(odds, "_free", lambda *_a, **_k: [{"commence_time": T(5)}])
+    assert odds.freshness("soccer_epl") == 3 * 86400
+    monkeypatch.setattr(odds, "_free", lambda *_a, **_k: [{"commence_time": T(2)}])
+    assert odds.freshness("soccer_epl") <= 86400
+
+
+def test_football_ratings():
+    """Deux groupes de niveaux différents : battre des forts doit compter plus que battre des faibles."""
+    rows, r = [], random.Random(3)
+    level = {str(i): 1.6 if i < 6 else 0.7 for i in range(12)}
+    for d in range(1, 300, 3):
+        h, a = r.sample(sorted(level), 2)
+        rows.append({"id": f"g{d}", "start": T(-d), "done": True, "home_id": h, "away_id": a, "score": [round(1.5 * level[h] / level[a]), round(1.2 * level[a] / level[h])], "stats": {}})
+    base, ratios = providers.football_ratings(rows, NOW)
+    strong, weak = ([base["teams"][t] for t, v in level.items() if v == x] for x in (1.6, 0.7))
+    assert min(t["att"] for t in strong) > max(t["att"] for t in weak) and max(t["def"] for t in strong) < min(t["def"] for t in weak)
+    assert base["home"] > 1 and len(ratios) == 2 * len(rows)
+    assert providers.football_ratings(rows[:20], NOW) == (None, {})
 
 
 def test_espn_overtime():
@@ -346,10 +377,13 @@ def test_budget_and_outage(tmp_path, monkeypatch, caplog):
 
 def test_settle(tmp_path, capsys):
     db = DB(tmp_path / "s.db")
-    row = lambda i, kind, side, line: db.c.execute("INSERT INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)", (i, "foot:1", "foot", T(-1), kind, side, line, "", 2.0, .55, .6, .5, .1, 60, 1, i))  # noqa: E731
+    row = lambda i, kind, side, line: db.c.execute("INSERT INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL,NULL)", (i, "foot:1", "foot", T(-1), kind, side, line, "", 2.0, .55, .6, .5, .1, 60, 1, i))  # noqa: E731
     row("a", "1N2", "home", None), row("b", "1N2", "draw", None), row("c", "OU", "over", 2.5), row("d", "OU", "under", 3.0)
     run_daily.settle(db, {"foot:1": (2, 1)})
-    assert dict(db.c.execute("SELECT id, won FROM picks")) == {"a": 1, "b": 0, "c": 1, "d": None}
+    assert dict(db.c.execute("SELECT id, won FROM picks")) == {"a": 1, "b": 0, "c": 1, "d": 2}  # 2 = mise remboursée
+    res = run_daily.results(db)
+    assert res["sports"][0] | {"clv": 0} == {"sport": "all", "n": 3, "model": 0.2267, "market": 0.25, "signals": 3, "won": 2, "expected": 1.65, "profit": 1.0, "clv": 0}
+    assert res["curve"][-1]["v"] == 1.0 and len(res["last"]) == 3
     run_daily.evaluate(db)
     assert "Brier" in capsys.readouterr().out
 
@@ -359,3 +393,19 @@ def test_names():
     assert similarity("Olympique Lyonnais", "Lyon") >= 0.6
     assert person_match("Jannik Sinner", "J. Sinner") and not person_match("Alexander Zverev", "M. Zverev")
     assert Nhl.corsi({"rosterSpots": [], "plays": []})[0] == {}
+
+
+def test_nhl_formats_are_not_mixed(tmp_path):
+    """Cotes réelles du 31/12/2026 : trois bookmakers à 60 minutes, un prolongation incluse."""
+    book = lambda t, h, a, d=None: {"title": t, "markets": [{"key": "h2h", "outcomes": [{"name": "Red Wings", "price": h}, {"name": "Hurricanes", "price": a}] + ([{"name": "Draw", "price": d}] if d else [])}]}  # noqa: E731
+    ev = {"home_team": "Red Wings", "away_team": "Hurricanes", "bookmakers": [book("Unibet", 4.35, 1.53, 4.4), book("Winamax", 4.3, 1.52, 4.6), book("NetBet", 3.05, 1.24)]}
+    h2h, _ = providers.read_markets(ev)
+    assert len(h2h["home"]) == len(h2h["draw"]) == 2 and all(b != "NetBet" for _, b in h2h["home"])
+    ev["bookmakers"] = ev["bookmakers"][2:]
+    assert not providers.read_markets(ev)[0].get("draw")
+
+    db = DB(tmp_path / "t.sqlite3")
+    for i, (side, line) in enumerate((("draw", 60), ("home", 60), ("home", None))):
+        db.c.execute("INSERT INTO picks(id, ref, sport, kind, side, line) VALUES(?, 'nhl:1', 'nhl', '1N2', ?, ?)", (str(i), side, line))
+    run_daily.settle(db, {"nhl:1": (4, 3)}, {"nhl:1"})
+    assert [w for (w,) in db.c.execute("SELECT won FROM picks ORDER BY id")] == [1, 0, 1]

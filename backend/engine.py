@@ -11,9 +11,9 @@ from functools import lru_cache
 DEFAULT_PARAMS = {"modelWeight": 0.5, "recentWeight": 0.6, "fatigue": True, "absences": True}
 
 LG = {
-    "foot": {"xg": 1.38, "home": 1.11, "away": 0.9, "rho": -0.08},
+    "foot": {"xg": 1.38, "home": 1.11, "away": 0.9, "rho": -0.08, "formWeight": 0.15, "spread": 1.2},
     "tennis": {"ATP": 0.64, "WTA": 0.565, "surface": {"hard": 0.005, "clay": -0.02, "grass": 0.025}},
-    "nba": {"ortg": 114.5, "pace": 99.5, "efg": 0.545, "hca": 1.1, "sdMargin": 12.4, "sdTotal": 17.8},
+    "nba": {"ortg": 111.7, "pace": 100, "efg": 0.536, "hca": 1.1, "sdMargin": 13.5, "sdTotal": 18, "prior": 12},
     "nhl": {"goals": 3.05, "shots": 29, "sv": 0.897, "pp": 0.21, "pk": 0.79, "home": 1.028, "away": 0.972, "prior": 25, "tie": 1.4},
 }
 STATUS_WEIGHT = {"ok": 0.0, "doubt": 0.5, "out": 1.0}
@@ -96,8 +96,21 @@ def project_foot(m, k):
         dfn = 0.8 * form(s, "xga", rw, L["xg"]) + 0.2 * form(s, "ga", rw, L["xg"])
         return shrink(att, L["xg"], n) / L["xg"], shrink(dfn, L["xg"], n) / L["xg"]
 
-    st = {s: strength(m[s]) for s in SIDES}
-    lam = {s: L["xg"] * st[s][0] * st[OTHER[s]][1] * L[s] for s in SIDES}
+    def rated(s):
+        """Niveau de la saison, adversaires pris en compte, ajusté par la forme récente."""
+        n = sum(g.get("ra") is not None for g in s["form"])
+        w = L["formWeight"]
+        return tuple((s["rating"][x] ** (1 - w) * shrink(form(s, key, rw, 1), 1, n) ** w) ** L["spread"] for x, key in (("att", "ra"), ("def", "rd")))
+
+    base = m.get("ratings")
+    if base:
+        # Calibré sur 8 661 matchs (2021-2026) : voir « Test sur le passé » dans l'onglet Résultats.
+        mu, mul = base["mu"], {"home": base["home"], "away": 1 / base["home"]}
+        st = {s: rated(m[s]) for s in SIDES}
+    else:
+        mu, mul = L["xg"], L
+        st = {s: strength(m[s]) for s in SIDES}
+    lam = {s: mu * st[s][0] * st[OTHER[s]][1] * mul[s] for s in SIDES}
     for s in SIDES:
         opp, ctx = OTHER[s], m[s]["ctx"]
         att, dfn = absence(m[s]["players"], k["absences"])
@@ -239,7 +252,7 @@ def project_nba(m, k):
     for s in SIDES:
         me, ctx, n = m[s], m[s]["ctx"], len(m[s]["form"])
         raw = 0.85 * form(me, "ortg", rw, L["ortg"]) + 0.15 * (L["ortg"] + (form(me, "efg", rw, L["efg"]) - L["efg"]) * 170)
-        o[s], d[s] = shrink(raw, L["ortg"], n), shrink(form(me, "drtg", rw, L["ortg"]), L["ortg"], n)
+        o[s], d[s] = shrink(raw, L["ortg"], n, L["prior"]), shrink(form(me, "drtg", rw, L["ortg"]), L["ortg"], n, L["prior"])
         pc[s] = form(me, "pace", rw, L["pace"])
         att, dfn = absence(me["players"], k["absences"])
         lost[s] = att

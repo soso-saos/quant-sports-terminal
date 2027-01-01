@@ -5,7 +5,7 @@
     python run_daily.py --only nhl   un seul sport
     python run_daily.py --evaluate   bilan des pronostics passés : le modèle bat-il le marché ?
 
-Seule la clé The Odds API est obligatoire. Lancé chaque matin par .github/workflows/update-and-deploy.yml.
+Seule la clé The Odds API est obligatoire. Lancé matin et soir par .github/workflows/update-and-deploy.yml.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from providers import ApiSports, EspnFootball, EspnNba, Football, Nba, Nhl, Odds
 SPORTS = ("foot", "tennis", "nba", "nhl")
 
 # Compétitions par ordre de priorité. Coût = nombre de marchés x nombre de régions.
-# Tout activé en même temps, le total ferait 16 crédits : la dernière de la liste saute ce jour-là.
+# NBA et NHL sont relevées matin et soir ; le football l'est tous les jours à l'approche des matchs, sinon tous les 3 jours.
 PRIORITY = [
     ("foot", "soccer_france_ligue_one", "h2h,totals"),   # 2 crédits
     ("foot", "soccer_epl", "h2h,totals"),                # 2
@@ -99,8 +99,8 @@ def record(match, picks, db):
         line = match["totals"]["line"] if p["kind"] == "OU" else 60 if match["sport"] == "nhl" and match["h2h"].get("draw") else None
         signal = int(p["ev"] >= 0.02 and p["confidence"] >= 45 and not p["suspect"])
         qid = f"{match['id']}:{side}" + (f":{line}" if line is not None else "")
-        db.c.execute("INSERT OR IGNORE INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL)",
-                     (qid, match["ref"], match["sport"], match["start"], p["kind"], side, line, p["label"], p["odds"], p["p"], p["pModel"], p["pMarket"], p["ev"], p["confidence"], signal, qid))
+        db.c.execute("INSERT OR IGNORE INTO picks VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?,?)",
+                     (qid, match["ref"], match["sport"], match["start"], p["kind"], side, line, p["label"], p["odds"], p["p"], p["pModel"], p["pMarket"], p["ev"], p["confidence"], signal, qid, f"{match['home']['name']} – {match['away']['name']}", match["league"]))
 
 
 def settle(db, finals, overtime=()):
@@ -113,7 +113,10 @@ def settle(db, finals, overtime=()):
             h = a  # fini en prolongation : match nul pour un pari à 60 minutes
         if kind == "1N2":
             won = {"home": h > a, "draw": h == a, "away": h < a}[side]
-        elif sport == "tennis" or h + a == line:  # total de jeux inconnu, ou mise remboursée
+        elif sport == "tennis":  # total de jeux inconnu
+            continue
+        elif h + a == line:  # mise remboursée : 2, pour ne compter ni gagné ni perdu
+            db.c.execute("UPDATE picks SET won=2 WHERE id=?", (pid,))
             continue
         else:
             won = (h + a > line) == (side == "over")
@@ -121,7 +124,7 @@ def settle(db, finals, overtime=()):
 
 
 def evaluate(db):
-    rows = db.c.execute("SELECT sport, won, odds, p, p_model, p_market, signal, qid, start FROM picks WHERE won IS NOT NULL").fetchall()
+    rows = db.c.execute("SELECT sport, won, odds, p, p_model, p_market, signal, qid, start FROM picks WHERE won IN (0, 1)").fetchall()
     if not rows:
         print("Aucun pronostic terminé pour l'instant. Relancez cette commande dans quelques jours.")
         return
@@ -153,6 +156,47 @@ def evaluate(db):
         print("Le marché prédit mieux que le modèle : baissez « Crédit donné au modèle » et ne misez pas sur ces signaux.")
 
 
+def results(db):
+    """Bilan affiché dans l'onglet Résultats : uniquement des pronostics enregistrés avant le match."""
+    rows = [dict(zip(("start", "sport", "league", "title", "kind", "label", "odds", "p", "pModel", "pMarket", "signal", "qid", "won"), r)) for r in db.c.execute(
+        "SELECT start, sport, league, title, kind, label, odds, p, p_model, p_market, signal, qid, won FROM picks WHERE won IN (0, 1) ORDER BY start, id")]
+    signals = [r for r in rows if r["signal"]]
+    for r in signals:
+        last = db.c.execute("SELECT odds FROM odds WHERE qid=? AND at<=? ORDER BY at DESC LIMIT 1", (r["qid"], r["start"])).fetchone()
+        r["close"] = last[0] if last else None
+    gain = lambda r: r["odds"] - 1 if r["won"] else -1.0  # noqa: E731
+
+    def line(sport):
+        al, si = ([r for r in x if sport in (r["sport"], "all")] for x in (rows, signals))
+        brier = lambda k: round(sum((r[k] - r["won"]) ** 2 for r in al) / len(al), 4) if al else None  # noqa: E731
+        clv = [r["odds"] / r["close"] - 1 for r in si if r["close"]]
+        return {"sport": sport, "n": len(al), "model": brier("pModel"), "market": brier("pMarket"), "signals": len(si), "won": sum(r["won"] for r in si),
+                "expected": round(sum(r["p"] for r in si), 2), "profit": round(sum(map(gain, si)), 2), "clv": round(sum(clv) / len(clv), 4) if clv else None}
+
+    curve, total = [], 0.0
+    for r in signals:
+        total += gain(r)
+        point = {"d": r["start"][:10], "v": round(total, 2)}
+        if curve and curve[-1]["d"] == point["d"]:
+            curve[-1] = point
+        else:
+            curve.append(point)
+    keys = ("start", "sport", "league", "title", "label", "odds", "p", "won")
+    pending = db.c.execute("SELECT COUNT(*) FROM picks WHERE won IS NULL AND signal=1").fetchone()[0]
+    since = db.c.execute("SELECT MIN(start) FROM picks").fetchone()[0]
+    return {"since": since, "pending": pending, "sports": [line(s) for s in ("all", *SPORTS)], "curve": curve, "last": [{k: r[k] for k in keys} for r in signals[-100:][::-1]]}
+
+
+def upcoming(providers, matches, days):
+    """Matchs au calendrier dont les cotes ne sont pas encore ouvertes."""
+    now, have, out = utcnow(), {m["ref"] for m in matches}, []
+    for sport, provider in providers.items():
+        for ref, league, g in provider.calendar() if hasattr(provider, "calendar") else ():
+            if not g["done"] and ref not in have and now < parse_dt(g["start"]) < now + timedelta(days=days):
+                out.append({"sport": sport, "league": league, "start": g["start"], "home": g["home"], "away": g["away"]})
+    return sorted(out, key=lambda g: g["start"])
+
+
 def choose_source(sport, paid, free, key, errors):
     """Source payante si la clé donne accès à la saison en cours, sinon source gratuite."""
     if paid:
@@ -169,7 +213,7 @@ def choose_source(sport, paid, free, key, errors):
 def collect(db, http, only, days):
     """Retourne (matchs, erreurs, résultats finaux, client de cotes). Un sport en panne n'empêche pas les autres."""
     ov, errors = read_overrides(), []
-    odds = OddsApi(http, odds_key(), env("ODDS_REGIONS", "fr"), int(env("ODDS_DAILY_CREDITS", "15")), int(env("ODDS_MONTHLY_CREDITS", "480")), int(env("ODDS_CREDIT_RESERVE", "10")))
+    odds = OddsApi(http, odds_key(), env("ODDS_REGIONS", "fr"), int(env("ODDS_DAILY_CREDITS", "20")), int(env("ODDS_MONTHLY_CREDITS", "480")), int(env("ODDS_CREDIT_RESERVE", "10")))
     plan, skipped = odds.plan([x for x in PRIORITY if x[0] in only], days)
     log.info("Compétitions du jour : %s", ", ".join(k for _, k, _ in plan) or "aucune")
     if skipped:
@@ -227,7 +271,12 @@ def collect(db, http, only, days):
             break
     for m in matches:
         m.pop("_key", None)
-    return sorted(matches, key=lambda m: m["start"]), errors, (finals, overtime), odds
+    try:
+        later = upcoming(providers, matches, days)
+    except (ProviderError, KeyError, TypeError, ValueError) as e:
+        later = []
+        errors.append(f"Calendrier à venir incomplet ({type(e).__name__}: {e})")
+    return sorted(matches, key=lambda m: m["start"]), errors, (finals, overtime), odds, later
 
 
 def assemble(sport, key, ev, provider, ov, db):
@@ -293,11 +342,11 @@ def main(argv=None, session=None, sleep=None):
     http.pause = {"apisports": float(env("API_SPORTS_PAUSE", "6.5"))}
 
     try:
-        matches, errors, results, odds = collect(db, http, a.only, a.days)
+        matches, errors, final, odds, later = collect(db, http, a.only, a.days)
     except ProviderError as e:  # clé refusée ou The Odds API injoignable : rien à calculer
         log.error("%s", e)
         return 1
-    settle(db, *results)
+    settle(db, *final)
     ranked = []
     for m in matches:
         picks = engine.evaluate(m)["picks"]
@@ -316,7 +365,7 @@ def main(argv=None, session=None, sleep=None):
     out = a.out or Path(env("OUTPUT_FILE") or ROOT.parent / "frontend" / "public" / "data" / "matches.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(".tmp")  # écriture atomique : l'interface ne lit jamais un fichier à moitié écrit
-    tmp.write_text(json.dumps({"source": "live", "generatedAt": iso(utcnow()), "matches": matches}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.write_text(json.dumps({"source": "live", "generatedAt": iso(utcnow()), "matches": matches, "upcoming": later, "results": results(db)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     tmp.replace(out)
     log.info("%d matchs écrits dans %s, %d signaux", len(matches), out, len(ranked))
     for p, m in sorted(ranked, key=lambda x: -x[0]["ev"])[:10]:

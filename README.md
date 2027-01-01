@@ -7,11 +7,12 @@ frontend/                      React 19 + TypeScript + Tailwind 4 + Lucide, comp
   src/engine/engine.ts         moteur : projections, probabilités, value, confiance
   src/engine/tennis.ts         chaîne de Markov point > jeu > set > match
   src/data/demo.ts             données simulées, joueurs fictifs
-  src/components/              Ticker, Sidebar, Grid, Drawer, OddsChart
-  public/data/matches.json     écrit chaque matin par le backend (absent = mode démo)
+  src/data/backtest.ts         résultat du test football sur 2021-2026
+  src/components/              Ticker, Sidebar, Grid, AllMatches, Results, Drawer
+  public/data/matches.json     écrit matin et soir par le backend (absent = mode démo)
 .github/workflows/             robot quotidien et publication sur GitHub Pages
 backend/
-  run_daily.py                 script lancé chaque matin
+  run_daily.py                 script lancé matin et soir
   providers.py                 The Odds API, ESPN, NHL, TennisMyLife (API-Sports et API-Tennis en option)
   quant.sqlite3                créé et mis à jour par le robot : cache, historique des cotes, quotas
   engine.py                    même moteur en Python, parité vérifiée par les tests
@@ -43,7 +44,7 @@ leur copie : pour ne pas dépenser deux fois dans la journée, faire `git pull` 
 
 | Source | Sert à | Clé | Limite respectée |
 |---|---|---|---|
-| The Odds API | cotes | obligatoire | 15 crédits par jour, 480 par mois |
+| The Odds API | cotes | obligatoire | 20 crédits par jour, 480 par mois, 4 réservés au soir |
 | ESPN | football, NBA, blessures NBA et NHL | non | aucune annoncée, non documentée officiellement |
 | api-web.nhle.com | NHL | non | aucune annoncée, non documentée officiellement |
 | TennisMyLife | ATP et WTA | non | usage personnel et non commercial |
@@ -51,14 +52,14 @@ leur copie : pour ne pas dépenser deux fois dans la journée, faire `git pull` 
 | API-Tennis | tennis | facultative, payante | |
 
 - **Priorités** : la liste `PRIORITY` en haut de `run_daily.py`. Une compétition sans match dans les 7 jours ne coûte rien.
-- **Relance le même jour** : les cotes déjà reçues sont réutilisées, aucun crédit n'est consommé.
+- **Fraîcheur des cotes** : NBA et NHL 6 h, tennis la journée, football la journée à l'approche des matchs et 3 jours sinon. Une relance dans ce délai ne coûte rien.
 - **API-Sports** : le script l'essaie en premier (une requête par sport). Si votre offre refuse la saison, ESPN prend le relais. Avec une offre payante, vous récupérez les vrais xG et les blessures football sans rien changer.
 
 ## Le calcul
 
 1. **Forme** : 5 derniers matchs à 60 %, 10 précédents à 40 %, puis régression vers la moyenne de la ligue.
 2. **Projection**
-   - Football : Poisson sur les xG (80 % xG, 20 % buts), correction de Dixon-Coles. Avec ESPN, l'xG est estimé : 0,26 par tir cadré + 0,02 par autre tir.
+   - Football : niveau de chaque équipe sur 400 jours, adversaires pris en compte (50 % buts, 50 % xG), ajusté à 15 % par la forme récente, puis Poisson et correction de Dixon-Coles. Sans historique suffisant : Poisson sur la forme seule. Avec ESPN, l'xG est estimé : 0,26 par tir cadré + 0,02 par autre tir.
    - Tennis : points au service et au retour, balles de break, surface, puis chaîne de Markov.
    - NBA : ratings × pace, 15 % d'eFG%, loi normale sur la marge et le total.
    - NHL : tirs, buts, Corsi/Fenwick, gardien, unités spéciales, puis Poisson.
@@ -69,9 +70,10 @@ leur copie : pour ne pas dépenser deux fois dans la journée, faire `git pull` 
 
 ## À savoir avant de s'en servir
 
-- Les coefficients (fatigue, impact des absents, écarts-types) sont des valeurs de départ raisonnables, **pas des valeurs calibrées**.
+- **Football** : rejoué sur 8 661 matchs (2021-2026), le modèle annonce des probabilités justes, mais suivre ses values aurait fait perdre 3,0 % des mises. Détail dans l'onglet Résultats.
+- NHL et NBA : avantage du terrain et prudence calés sur les matchs de la saison. Fatigue, impact des absents et tennis restent des valeurs de départ raisonnables, **pas des valeurs calibrées**.
 - Face à un bookmaker, une forte value signale le plus souvent une information que le modèle n'a pas. D'où l'étiquette « À vérifier » au-delà de 12 % d'EV.
-- `run_daily.py --evaluate` compare modèle et marché sur les matchs terminés. Tant que le modèle ne fait pas mieux sur plusieurs centaines de paris, ses signaux n'ont pas de valeur prouvée.
+- L'onglet Résultats (ou `run_daily.py --evaluate`) compare modèle et marché sur les matchs terminés. Tant que le modèle ne fait pas mieux sur plusieurs centaines de paris, ses signaux n'ont pas de valeur prouvée.
 - Le gardien NHL est « probable » sauf saisie dans `overrides.json` : l'API de la NHL n'annonce pas les titulaires.
 
 - Football gratuit : pas de liste de blessés. Saisir les forfaits importants dans `backend/overrides.json` (modèle : `overrides.example.json`).

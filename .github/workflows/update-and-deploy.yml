@@ -4,9 +4,8 @@ on:
   schedule:
     # 07:00 UTC, soit 08:00 à Paris en heure d'hiver et 09:00 en heure d'été.
     - cron: '0 7 * * *'
-    # Pour garder 08:00 toute l'année, remplacer la ligne ci-dessus par ces deux lignes :
-    # - cron: '0 8 * * *'
-    #   timezone: 'Europe/Paris'
+    # 17:17 UTC, soit 18:17 à Paris en hiver : cotes NBA et NHL actualisées avant les matchs de la nuit.
+    - cron: '17 17 * * *'
   workflow_dispatch:
 
 # Un seul passage à la fois : deux robots ne doivent pas commiter la base en même temps.
