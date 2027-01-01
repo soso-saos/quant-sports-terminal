@@ -13,6 +13,7 @@ export function parseDataset(raw: unknown): Dataset {
 /** Charge data/matches.json (écrit chaque matin par le backend) ; à défaut, le jeu de démonstration. */
 export function useData() {
   const [data, setData] = useState<Dataset>(() => buildDemo())
+  const [loading, setLoading] = useState(true)
   useEffect(() => {
     let alive = true
     // BASE_URL vaut « /quant-sports-terminal/ » sur GitHub Pages : l'adresse reste juste où que soit servi le site.
@@ -20,7 +21,8 @@ export function useData() {
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
       .then((j) => { if (alive) setData(parseDataset(j)) })
       .catch(() => { /* pas de fichier : on reste sur la démo, clairement signalée */ })
+      .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
   }, [])
-  return [data, setData] as const
+  return [data, setData, loading] as const
 }

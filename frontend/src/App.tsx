@@ -42,7 +42,7 @@ function Note({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const [data, setData] = useData()
+  const [data, setData, loading] = useData()
   const [init] = useState(restore)
   const [f, setF] = useState(init.f)
   const [k, setK] = useState(init.k)
@@ -119,6 +119,9 @@ export default function App() {
     e.preventDefault()
     els[Math.max(0, Math.min(els.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
   }
+
+  // Les données de démonstration ne doivent jamais passer pour de vrais matchs, même une seconde.
+  if (loading) return <p role="status" className="grid min-h-dvh place-items-center text-mute">Chargement des matchs…</p>
 
   return (
     <>
