@@ -7,7 +7,7 @@ on:
     - cron: '43 6 * * *'   # matin, 07:43 à Paris en hiver
     - cron: '23 8 * * *'   # matin, second essai
     - cron: '17 17 * * *'  # soir, 18:17 à Paris : cotes NBA et NHL actualisées avant la nuit
-    - cron: '47 18 * * *'  # soir, second essai
+    - cron: '52 18 * * *'  # soir, second essai
   workflow_dispatch:
 
 # Un seul passage à la fois : deux robots ne doivent pas commiter la base en même temps.
