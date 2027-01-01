@@ -243,7 +243,7 @@ def test_full_run(tmp_path, monkeypatch, caplog):
 
     h = ms["nhl"]
     assert abs(h["home"]["form"][0]["cf"] - 0.6) < 1e-9 and h["home"]["form"][0]["ff"] == 0.5
-    assert h["home"]["goalie"]["name"] == "Al Pad" and not h["home"]["goalie"]["confirmed"]  # titulaire blessé -> doublure
+    assert h["home"]["goalie"]["name"] == "Al Pad" and h["away"]["goalie"]["alt"]["name"] == "Al Mask" and not h["home"]["goalie"]["confirmed"]  # titulaire blessé -> doublure
     assert h["totals"]["line"] == 6.0
 
     t = ms["tennis"]

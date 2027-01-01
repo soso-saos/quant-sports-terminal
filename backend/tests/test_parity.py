@@ -38,3 +38,38 @@ def test_sanity():
     # Avec 100 % de crédit au marché, la marge rend toute value négative.
     for m in REF["data"]["matches"]:
         assert all(p["ev"] < 0 for p in engine.evaluate(m, {"modelWeight": 0})["picks"])
+
+
+def test_missing_stats_keep_their_place():
+    w = engine.weighted
+    full = [2.0] * 5 + [1.0] * 10
+    assert abs(w(full) - 1.6) < 1e-12
+    # Deux matchs récents sans statistique : aucun match ancien ne passe parmi les cinq derniers.
+    assert abs(w([None, None, 2.0, 2.0, 2.0] + [1.0] * 10) - (0.36 * 2 + 0.4) / 0.76) < 1e-12
+    side = {"form": [{"sf": 30}, {}, {"sf": 28, "sa": 25}]}
+    assert engine.known(side, "sf") == 2 and engine.known(side, "sf", "sa") == 1
+
+
+def test_devig():
+    fair = engine.devig([1 / 1.25, 1 / 6, 1 / 13])
+    assert abs(sum(fair) - 1) < 1e-12
+    total = 1 / 1.25 + 1 / 6 + 1 / 13
+    assert fair[0] > 1 / 1.25 / total and fair[2] < 1 / 13 / total  # la marge pèse surtout sur la grosse cote
+
+
+def test_goalie_dependent_value_is_not_a_signal():
+    m = json.loads(json.dumps(next(x for x in REF["data"]["matches"] if x["sport"] == "nhl")))
+    m["totals"], m["props"] = None, []
+    m["home"]["goalie"] = {"name": "A", "svPct": 0.9, "confirmed": True}
+    bad, good = {"name": "B", "svPct": 0.87}, {"name": "C", "svPct": 0.93}
+    m["away"]["goalie"] = {**bad, "confirmed": True}
+    p = next(x for x in engine.evaluate(m)["picks"] if x["id"].endswith(":home"))
+    fair = {"home": p["pMarket"], "away": 1 - p["pMarket"]}
+    m["h2h"] = {k: {"odds": (1.05 if k == "home" else 0.9) / (p["p"] if k == "home" else 1 - p["p"]), "book": "x", "fair": v} for k, v in fair.items()}
+    pick = lambda: next(x for x in engine.evaluate(m)["picks"] if x["id"].endswith(":home"))  # noqa: E731
+    sure = pick()
+    m["away"]["goalie"] = {**bad, "confirmed": False, "alt": good}
+    unsure = pick()
+    assert abs(sure["ev"] - unsure["ev"]) < 1e-12 and unsure["pLow"] < unsure["p"]
+    if abs(sure["pModel"] - sure["pMarket"]) <= 0.15:
+        assert not sure["suspect"] and unsure["suspect"]

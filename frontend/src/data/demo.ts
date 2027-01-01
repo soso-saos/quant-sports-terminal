@@ -142,7 +142,7 @@ export function buildDemo(now = new Date()): Dataset {
     }
     const out: Side = { name: nm, short, form, ctx, players }
     if (sport === 'nhl') {
-      out.goalie = { name: newName(), svPct: round(0.899 + 0.006 * q + 0.009 * g(), 3), confirmed: r() < 0.6 }
+      out.goalie = { name: newName(), svPct: round(0.899 + 0.006 * q + 0.009 * g(), 3), confirmed: r() < 0.6, alt: { name: newName(), svPct: round(0.899 + 0.009 * g(), 3) } }
       out.pp = round(0.21 + 0.025 * q + 0.025 * g(), 3); out.pk = round(0.79 + 0.015 * q + 0.022 * g(), 3)
     }
     if (sport === 'tennis') { out.surfaceAff = round(0.08 * g(), 3); out.rank = Math.max(3, Math.round(70 - 62 * q + 12 * g())) }

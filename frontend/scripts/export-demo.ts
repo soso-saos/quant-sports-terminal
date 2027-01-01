@@ -4,6 +4,8 @@ import { buildDemo } from '../src/data/demo.ts'
 import { DEFAULT_PARAMS, evaluate } from '../src/engine/engine.ts'
 
 const data = buildDemo(new Date('2026-12-31T11:00:00Z'))
+// Statistiques manquantes : elles doivent être traitées de la même façon des deux côtés.
+data.matches.forEach((m, i) => { if (i % 3 === 0) for (const s of [m.home, m.away]) s.form.forEach((g, j) => { if (j === 1 || j === 2 || j === 8) for (const key of ['xgf', 'ortg', 'sf', 'fi', 'rpw'] as const) delete g[key] }) })
 const params = [DEFAULT_PARAMS, { modelWeight: 0.8, recentWeight: 0.4, fatigue: false, absences: false }]
 mkdirSync('../backend/tests/fixtures', { recursive: true })
 writeFileSync('../backend/tests/fixtures/demo.json', JSON.stringify({ data, cases: params.map((p) => ({ params: p, results: data.matches.map((m) => evaluate(m, p)) })) }))

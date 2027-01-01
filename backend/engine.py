@@ -38,11 +38,18 @@ def sd(xs):
 
 
 def weighted(xs, recent=0.6):
-    """5 derniers matchs = `recent` (60 %), les 10 suivants = le reste (40 %)."""
-    a, b = xs[:5], xs[5:15]
-    if not a:
+    """5 derniers matchs = `recent` (60 %), les 10 suivants = le reste (40 %).
+
+    Un match sans la statistique (None) garde sa place : aucun match plus ancien ne devient « récent »,
+    et un groupe incomplet pèse en proportion des matchs renseignés.
+    """
+    g, h = xs[:5], xs[5:15]
+    a, b = [x for x in g if x is not None], [x for x in h if x is not None]
+    if not a and not b:
         return math.nan
-    return mean(a) if not b else recent * mean(a) + (1 - recent) * mean(b)
+    wa = recent * len(a) / len(g)
+    wb = (1 - recent) * len(b) / len(h) if h else 0.0
+    return ((wa * mean(a) if a else 0.0) + (wb * mean(b) if b else 0.0)) / (wa + wb)
 
 
 def phi(z):
@@ -72,8 +79,13 @@ def shrink(value, avg, n, prior=5):
 
 
 def form(side, key, recent, fallback):
-    v = weighted([g[key] for g in side["form"] if g.get(key) is not None], recent)
+    v = weighted([g.get(key) for g in side["form"]], recent)
     return fallback if math.isnan(v) else v
+
+
+def known(side, *keys):
+    """Nombre de matchs où ces statistiques existent : c'est lui qui règle le retour à la moyenne."""
+    return min(sum(g.get(k) is not None for g in side["form"]) for k in keys)
 
 
 def absence(players, on):
@@ -91,14 +103,14 @@ def project_foot(m, k):
     L, rw = LG["foot"], k["recentWeight"]
 
     def strength(s):
-        n = len(s["form"])
+        n = known(s, "xgf", "xga")
         att = 0.8 * form(s, "xgf", rw, L["xg"]) + 0.2 * form(s, "gf", rw, L["xg"])
         dfn = 0.8 * form(s, "xga", rw, L["xg"]) + 0.2 * form(s, "ga", rw, L["xg"])
         return shrink(att, L["xg"], n) / L["xg"], shrink(dfn, L["xg"], n) / L["xg"]
 
     def rated(s):
         """Niveau de la saison, adversaires pris en compte, ajusté par la forme récente."""
-        n = sum(g.get("ra") is not None for g in s["form"])
+        n = known(s, "ra")
         w = L["formWeight"]
         return tuple((s["rating"][x] ** (1 - w) * shrink(form(s, key, rw, 1), 1, n) ** w) ** L["spread"] for x, key in (("att", "ra"), ("def", "rd")))
 
@@ -222,11 +234,10 @@ def project_tennis(m, k):
     surface = m.get("surface") or "hard"
 
     def stat(s):
-        n = len(s["form"])
-        raw = weighted([g["fi"] * g["fsw"] + (1 - g["fi"]) * g["ssw"] for g in s["form"] if g.get("fi") is not None], rw)
+        raw = weighted([g["fi"] * g["fsw"] + (1 - g["fi"]) * g["ssw"] if g.get("fi") is not None else None for g in s["form"]], rw)
         spw = base if math.isnan(raw) else raw
         bps = form(s, "bps", rw, spw - 0.02)
-        return shrink(spw, base, n), shrink(form(s, "rpw", rw, 1 - base), 1 - base, n), 0.05 * (bps - (spw - 0.02))
+        return shrink(spw, base, known(s, "fi")), shrink(form(s, "rpw", rw, 1 - base), 1 - base, known(s, "rpw")), 0.05 * (bps - (spw - 0.02))
 
     st, p = {s: stat(m[s]) for s in SIDES}, {}
     for s in SIDES:
@@ -250,7 +261,7 @@ def project_nba(m, k):
     L, rw = LG["nba"], k["recentWeight"]
     o, d, pc, lost = {}, {}, {}, {}
     for s in SIDES:
-        me, ctx, n = m[s], m[s]["ctx"], len(m[s]["form"])
+        me, ctx, n = m[s], m[s]["ctx"], known(m[s], "ortg", "drtg")
         raw = 0.85 * form(me, "ortg", rw, L["ortg"]) + 0.15 * (L["ortg"] + (form(me, "efg", rw, L["efg"]) - L["efg"]) * 170)
         o[s], d[s] = shrink(raw, L["ortg"], n, L["prior"]), shrink(form(me, "drtg", rw, L["ortg"]), L["ortg"], n, L["prior"])
         pc[s] = form(me, "pace", rw, L["pace"])
@@ -287,7 +298,7 @@ def project_nhl(m, k):
     L, rw = LG["nhl"], k["recentWeight"]
 
     def strength(s):
-        n = len(s["form"])
+        n = known(s, "sf", "sa")
         poss = 0.6 * form(s, "cf", rw, 0.5) + 0.4 * form(s, "ff", rw, 0.5) - 0.5
         att = 0.55 * (form(s, "sf", rw, L["shots"]) / L["shots"]) + 0.45 * (form(s, "gf", rw, L["goals"]) / L["goals"])
         dfn = 0.55 * (form(s, "sa", rw, L["shots"]) / L["shots"]) + 0.45 * (form(s, "ga", rw, L["goals"]) / L["goals"])
@@ -357,6 +368,23 @@ def project_prop(logs, line, scale, recent):
 
 
 # --------------------------------------------------------- value et confiance
+def devig(inv):
+    """Retire la marge par la méthode « puissance » : p = (1 / cote) ** k, avec une somme de 1.
+
+    Les bookmakers chargent davantage les grosses cotes. Une simple règle de trois les croyait trop probables :
+    6,1 % de réussite réelle pour 7,6 % annoncés sous 10 %, contre 6,8 % pour 7,2 % avec cette méthode.
+    """
+    lo, hi = 0.3, 3.0
+    for _ in range(60):
+        k = (lo + hi) / 2
+        if sum(x**k for x in inv) > 1:
+            lo = k
+        else:
+            hi = k
+    out = [x**hi for x in inv]
+    return [x / sum(out) for x in out]
+
+
 def no_vig(quotes):
     """Retire la marge du bookmaker (ou reprend le consensus déjà calculé)."""
     if all(q and q.get("fair") is not None for q in quotes):
@@ -365,8 +393,8 @@ def no_vig(quotes):
     known = [x for x in inv if x > 0]
     if len(known) == 1:
         return [x / 1.06 for x in inv]
-    total = sum(known) or 1
-    return [x / total for x in inv]
+    fair = iter(devig(known)) if known else iter(())
+    return [next(fair) if x > 0 else 0.0 for x in inv]
 
 
 def _form_reliability(m):
@@ -374,13 +402,23 @@ def _form_reliability(m):
     scale = {"foot": 0.6, "tennis": 0.12, "nba": 0.08, "nhl": 0.25}[m["sport"]]
 
     def one(s):
-        xs = [g[key] for g in s["form"] if g.get(key) is not None]
-        if len(xs) < 6:
+        xs = [g.get(key) for g in s["form"][:15]]
+        new, old = ([x for x in part if x is not None] for part in (xs[:5], xs[5:]))
+        if len(new) + len(old) < 6 or not new or not old:
             return 0.3
-        drift = min(1, abs(mean(xs[:5]) / mean(xs[5:15]) - 1) / scale)
-        return 0.5 * min(1, len(xs) / 15) + 0.5 * (1 - drift)
+        drift = min(1, abs(mean(new) / mean(old) - 1) / scale)
+        return 0.5 * min(1, (len(new) + len(old)) / 15) + 0.5 * (1 - drift)
 
     return (one(m["home"]) + one(m["away"])) / 2
+
+
+def goalie_cases(m, k):
+    """NHL : projections du même match si la doublure garde le but d'un côté, de l'autre, ou des deux."""
+    swap = [s for s in SIDES if m["sport"] == "nhl" and (g := m[s].get("goalie")) and not g.get("confirmed") and g.get("alt")]
+    out = []
+    for who in [swap[:1], swap[1:], swap] if len(swap) == 2 else [swap] if swap else []:
+        out.append(project_nhl({**m, **{s: {**m[s], "goalie": m[s]["goalie"]["alt"]} for s in who}}, k))
+    return out
 
 
 def evaluate(m, k=None):
@@ -394,28 +432,33 @@ def evaluate(m, k=None):
             penalty += 3
     penalty = min(12, penalty)
 
-    def add(kind, pid, label, q, p_model, p_market, rel, pen):
+    cases = goalie_cases(m, k)
+
+    def add(kind, pid, label, q, p_model, p_market, rel, pen, others=()):
         if not q:
             return
         p = k["modelWeight"] * p_model + (1 - k["modelWeight"]) * p_market
+        p_low = k["modelWeight"] * min([p_model, *others]) + (1 - k["modelWeight"]) * p_market
         ev = p * q["odds"] - 1
         agree = 1 - min(1, abs(p_model - p_market) / 0.2)
         picks.append({
             "id": f"{m['id']}:{pid}", "kind": kind, "label": label, "odds": q["odds"], "book": q["book"],
-            "pImplied": 1 / q["odds"], "pMarket": p_market, "pModel": p_model, "p": p, "ev": ev,
+            "pImplied": 1 / q["odds"], "pMarket": p_market, "pModel": p_model, "p": p, "pLow": p_low, "ev": ev,
             "confidence": clamp(100 * (0.55 * p + 0.25 * rel + 0.2 * agree) - pen, 0, 99),
-            "suspect": ev > 0.12 or abs(p_model - p_market) > 0.15,
+            # Écart trop grand avec le marché, ou value qui disparaît (ou perd plus de la moitié) si l'autre gardien joue.
+            "suspect": ev > 0.12 or abs(p_model - p_market) > 0.15 or (ev >= 0.02 and p_low * q["odds"] - 1 < max(0.02, ev / 2)),
         })
 
     keys = ("home", "draw", "away") if m["sport"] == "foot" or m["h2h"].get("draw") else SIDES
     for x, pm in zip(keys, no_vig([m["h2h"].get(x) for x in keys])):
-        add("1N2", x, "Match nul" if x == "draw" else m[x]["name"], m["h2h"].get(x), pj["probs"][x], pm, rel_form, penalty)
+        add("1N2", x, "Match nul" if x == "draw" else m[x]["name"], m["h2h"].get(x), pj["probs"][x], pm, rel_form, penalty, [c["probs"][x] for c in cases])
 
     t = m.get("totals")
     if t:
         po, (mo, mu) = pj["over"](t["line"]), no_vig([t["over"], t["under"]])
-        add("OU", "over", f"Plus de {t['line']}", t["over"], po, mo, rel_form, penalty)
-        add("OU", "under", f"Moins de {t['line']}", t["under"], 1 - po, mu, rel_form, penalty)
+        alt = [c["over"](t["line"]) for c in cases]
+        add("OU", "over", f"Plus de {t['line']}", t["over"], po, mo, rel_form, penalty, alt)
+        add("OU", "under", f"Moins de {t['line']}", t["under"], 1 - po, mu, rel_form, penalty, [1 - x for x in alt])
 
     for pr in m["props"]:
         pl = next((p for p in m[pr["side"]]["players"] if p["name"] == pr["player"]), None)

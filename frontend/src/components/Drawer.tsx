@@ -55,7 +55,7 @@ function Summary({ m, a, pick, my }: { m: Match; a: Analysis; pick: Pick; my: Mi
           <span className="text-xs text-mute">{pick.ev >= 0 ? 'Value positive' : 'Pas de value'} à cette cote. Value nulle à <span className="num">{n(1 / pick.p, 2)}</span>.</span>
         </div>
         <p className="mt-2 text-xs text-mute">EV = {n(pick.p, 3)} × {n(pick.odds, 2)} − 1. La cote suppose {pc(pick.pImplied, 1)}, l’algo {pc(pick.p, 1)}.</p>
-        {pick.suspect && <p className="mt-3 flex gap-2 rounded border border-down/40 bg-down/10 p-2.5 text-[13px]"><ShieldAlert size={16} className="mt-0.5 shrink-0 text-down" aria-hidden />Écart anormal avec le marché. Le plus souvent, il manque une information au modèle (composition, blessure, rotation).</p>}
+        {pick.suspect && <p className="mt-3 flex gap-2 rounded border border-down/40 bg-down/10 p-2.5 text-[13px]"><ShieldAlert size={16} className="mt-0.5 shrink-0 text-down" aria-hidden />{pick.doubt === 'goalie' ? `Cette value dépend du gardien. Si ${(['home', 'away'] as SideKey[]).filter((s) => !m[s].goalie?.confirmed && m[s].goalie?.alt).map((s) => `${m[s].goalie!.alt!.name} (${m[s].short})`).join(' ou ')} joue, elle fond ou disparaît. Attendez la confirmation du titulaire.` : 'Écart anormal avec le marché. Le plus souvent, il manque une information au modèle (composition, blessure, rotation).'}</p>}
         <div className="mt-4 grid gap-x-6 gap-y-2 sm:grid-cols-3">
           {parts.map(([l, v, max]) => <div key={l}><div className="flex justify-between text-xs"><span className="text-mute">{l}</span><span className="num">{n(v)}/{max}</span></div><div className="mt-1"><Meter value={(v / max) * 100} strong={isStrong(pick)} /></div></div>)}
         </div>
@@ -175,7 +175,7 @@ function Players({ m, a, my }: { m: Match; a: Analysis; my: Mine }) {
       <Section title="Meilleurs paris joueurs"><PickTable picks={props.slice(0, 5)} my={my} /></Section>
       {(['home', 'away'] as SideKey[]).map((s) => (
         <Section key={s} title={m[s].name} aside="Moyenne des 5 derniers matchs, écart avec les 15 derniers">
-          {m[s].goalie && <p className="mb-1 flex flex-wrap items-center gap-2 text-[13px]"><span className="font-medium">{m[s].goalie!.name}</span><span className="text-mute">Gardien · {n(m[s].goalie!.svPct * 100, 1)} % d’arrêts</span><Badge tone={m[s].goalie!.confirmed ? 'up' : 'mute'}>{m[s].goalie!.confirmed ? 'Titulaire confirmé' : 'Titulaire probable'}</Badge></p>}
+          {m[s].goalie && <p className="mb-1 flex flex-wrap items-center gap-2 text-[13px]"><span className="font-medium">{m[s].goalie!.name}</span><span className="text-mute">Gardien · {n(m[s].goalie!.svPct * 100, 1)} % d’arrêts</span><Badge tone={m[s].goalie!.confirmed ? 'up' : 'mute'}>{m[s].goalie!.confirmed ? 'Titulaire confirmé' : 'Titulaire probable'}</Badge>{!m[s].goalie!.confirmed && m[s].goalie!.alt && <span className="text-mute">Sinon {m[s].goalie!.alt!.name}, {n(m[s].goalie!.alt!.svPct * 100, 1)} %</span>}</p>}
           {m[s].players.length ? <ul>{m[s].players.map((p) => <PlayerRow key={p.name} p={p} m={m} side={s} />)}</ul> : <p className="text-[13px] text-mute">Pas de statistiques individuelles pour ce camp.</p>}
         </Section>
       ))}

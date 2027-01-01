@@ -80,16 +80,16 @@ function Live({ r }: { r: Data }) {
       </Card>
       <Card title="Par sport" aside="Erreur de prédiction : plus bas, c’est mieux">
         <div className="overflow-x-auto"><table className="w-full text-[13px]">
-          <thead className="text-xs text-mute"><tr><TH left>Sport</TH><TH>Signaux</TH><TH>Réussite</TH><TH>Annoncée</TH><TH>Bénéfice</TH><TH>Erreur modèle</TH><TH>Erreur marché</TH></tr></thead>
+          <thead className="text-xs text-mute"><tr><TH left>Sport</TH><TH>Signaux</TH><TH>Réussite</TH><TH>Annoncée</TH><TH>Bénéfice</TH><TH>Dernière cote</TH><TH>Erreur modèle</TH><TH>Erreur marché</TH></tr></thead>
           <tbody>{r.sports.slice(1).filter((s) => s.n).map((s) => (
             <tr key={s.sport} className="num border-t border-line/70 text-right">
               <td className="py-2 text-left font-sans"><span className="inline-flex items-center gap-2"><SportIcon sport={s.sport as keyof typeof SPORT} />{SPORT[s.sport as keyof typeof SPORT]}</span></td>
               <td>{n(s.signals)}</td><td>{s.signals ? pc(s.won / s.signals, 1) : '–'}</td><td className="text-mute">{s.signals ? pc(s.expected / s.signals, 1) : '–'}</td>
-              <td className={tone(s.profit)}>{s.signals ? units(s.profit) : '–'}</td><td>{s.model === null ? '–' : n(s.model, 3)}</td><td>{s.market === null ? '–' : n(s.market, 3)}</td>
+              <td className={tone(s.profit)}>{s.signals ? units(s.profit) : '–'}</td><td>{s.clv === null ? '–' : signed(s.clv)}</td><td>{s.model === null ? '–' : n(s.model, 3)}</td><td>{s.market === null ? '–' : n(s.market, 3)}</td>
             </tr>
           ))}</tbody>
         </table></div>
-        <p className="mt-3 text-xs text-mute">{better ? 'Pour l’instant, le modèle se trompe moins que les bookmakers.' : 'Pour l’instant, les bookmakers se trompent moins que le modèle.'} Calculé sur tous les pronostics, pas seulement les signaux.</p>
+        <p className="mt-3 text-xs text-mute">{better ? 'Pour l’instant, le modèle se trompe moins que les bookmakers.' : 'Pour l’instant, les bookmakers se trompent moins que le modèle.'} Calculé sur tous les pronostics, pas seulement les signaux. « Dernière cote » : écart entre la cote du signal et la dernière relevée avant le match. Un écart durablement positif est bon signe.</p>
       </Card>
     </>
   )
@@ -134,6 +134,12 @@ export function Results({ data }: { data: Dataset }) {
             <table className="w-full text-[13px]"><thead className="text-xs text-mute"><tr><TH left>Saison</TH><TH>Rendement</TH><TH>Signaux</TH></tr></thead>
               <tbody>{B.seasons.map(([s, k, v]) => <tr key={s} className="num border-t border-line/70 text-right"><td className="py-1.5 text-left">{s}</td><td className="text-[#ff7d8e]">{signed(v)}</td><td className="text-mute">{n(k)}</td></tr>)}</tbody></table>
             <p className="mt-3 text-xs text-mute">Erreur de prédiction (plus bas, c’est mieux) : ancien modèle <span className="num">{n(B.brier.old, 3)}</span>, modèle actuel <span className="num">{n(B.brier.model, 3)}</span>, bookmakers <span className="num">{n(B.brier.market, 3)}</span>.</p></div>
+        </div>
+        <div className="mt-6 max-w-3xl">
+          <h3 className="mb-2 text-[13px] font-semibold">Vaut-il mieux écouter le modèle ou les bookmakers ?</h3>
+          <div className="overflow-x-auto"><table className="w-full text-[13px]"><thead className="text-xs text-mute"><tr><TH left>Poids du modèle</TH><TH>Erreur</TH><TH>2021-2024</TH><TH>2024-2026</TH><TH>Signaux</TH></tr></thead>
+            <tbody>{B.weights.map(([w, e, a, b, k]) => <tr key={w} className="num border-t border-line/70 text-right"><td className="py-1.5 text-left">{pc(w)}{w === 0.5 && <span className="font-sans text-mute"> (réglage du site)</span>}</td><td>{n(e, 3)}</td><td className={tone(a)}>{signed(a)}</td><td className={tone(b)}>{signed(b)}</td><td className="text-mute">{n(k)}</td></tr>)}</tbody></table></div>
+          <p className="mt-2 text-xs text-mute">Les bookmakers seuls se trompent le moins. Aucun réglage n’a rapporté sur les deux périodes : le site garde donc 50 %, et les signaux football ne sont pas prouvés.</p>
         </div>
         <p className="mt-5 text-xs text-mute">Pas de test équivalent pour la NBA, la NHL et le tennis, faute de cotes passées gratuites. Seuls les résultats réels ci-dessus permettront d’en juger. Données : Club Football Match Data (xgabora), licence MIT.</p>
       </Card>

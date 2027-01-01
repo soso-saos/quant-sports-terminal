@@ -6,13 +6,22 @@ export const sd = (xs: number[]) => {
   return Math.sqrt(xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1))
 }
 
-/** Pondération temporelle : 5 derniers matchs = `recent` (60 %), les 10 suivants = le reste (40 %). */
-export function weighted(xs: number[], recent: number): number {
-  const a = xs.slice(0, 5)
-  const b = xs.slice(5, 15)
-  if (!a.length) return NaN
-  if (!b.length) return mean(a)
-  return recent * mean(a) + (1 - recent) * mean(b)
+const isNum = (x: unknown): x is number => typeof x === 'number'
+
+/**
+ * Pondération temporelle : 5 derniers matchs = `recent` (60 %), les 10 suivants = le reste (40 %).
+ * Un match sans la statistique garde sa place : aucun match plus ancien ne devient « récent »,
+ * et un groupe incomplet pèse en proportion des matchs renseignés.
+ */
+export function weighted(xs: unknown[], recent: number): number {
+  const g = xs.slice(0, 5)
+  const h = xs.slice(5, 15)
+  const a = g.filter(isNum)
+  const b = h.filter(isNum)
+  if (!a.length && !b.length) return NaN
+  const wa = (recent * a.length) / g.length
+  const wb = h.length ? ((1 - recent) * b.length) / h.length : 0
+  return ((a.length ? wa * mean(a) : 0) + (b.length ? wb * mean(b) : 0)) / (wa + wb)
 }
 
 /** Fonction de répartition normale (Abramowitz & Stegun 7.1.26). */

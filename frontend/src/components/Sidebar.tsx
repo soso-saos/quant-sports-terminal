@@ -100,7 +100,7 @@ export function Sidebar({ f, setF, k, setK, counts, open, onClose, onReset, onDa
 
         <div className="flex flex-col gap-3 border-t border-line pt-4">
           <h2 className="text-[15px] font-semibold">Réglages du moteur</h2>
-          <Slider id="mw" label="Crédit donné au modèle" min={0} max={100} step={5} value={Math.round(k.modelWeight * 100)} format={(x) => `${x} %`} onChange={(x) => setK({ ...k, modelWeight: x / 100 })} help="Le reste va au marché. À 0 %, plus aucune value." />
+          <Slider id="mw" label="Crédit donné au modèle" min={0} max={100} step={5} value={Math.round(k.modelWeight * 100)} format={(x) => `${x} %`} onChange={(x) => setK({ ...k, modelWeight: x / 100 })} help="Le reste va au marché. À 0 %, presque plus de value." />
           <Slider id="rw" label="Poids des 5 derniers matchs" min={0} max={100} step={5} value={Math.round(k.recentWeight * 100)} format={(x) => `${x} %`} onChange={(x) => setK({ ...k, recentWeight: x / 100 })} />
           <div>
             <Toggle on={k.fatigue} label="Fatigue et déplacements" onClick={() => setK({ ...k, fatigue: !k.fatigue })} />

@@ -19,6 +19,7 @@ from collections import defaultdict
 from datetime import timedelta
 from statistics import mean
 
+from engine import devig
 from common import ProviderError, context, iso, log, norm, pair, parse_dt, person_match, similarity, since_midnight, utcnow
 
 HOUR, DAY = 3600, 86400
@@ -150,8 +151,8 @@ def consensus(groups):
     quotes = [{"odds": max(g)[0], "book": max(g)[1]} if g else None for g in groups]
     if all(groups):
         inv = [mean(1 / o for o, _ in g) for g in groups]
-        for q, x in zip(quotes, inv):
-            q["fair"] = x / sum(inv)
+        for q, x in zip(quotes, devig(inv)):
+            q["fair"] = x
     return quotes
 
 
@@ -817,7 +818,13 @@ class Nhl:
                 rested = not (ctx["b2b"] and starts and starts[0] and person_match(starts[0], g["name"]))
                 return rested, recent, g["started"]
             pick = max(ok, key=rank)
-        return {"name": pick["name"], "svPct": round((pick["sv"] + 0.897 * 300) / (pick["sa"] + 300), 4), "confirmed": bool(fixed)}
+        show = lambda g: {"name": g["name"], "svPct": round((g["sv"] + 0.897 * 300) / (g["sa"] + 300), 4)}  # noqa: E731
+        out = {**show(pick), "confirmed": bool(fixed)}
+        # Titulaire non confirmé : la doublure sert à vérifier que la value ne dépend pas de ce choix.
+        rest = [g for g in ok if g is not pick and g["started"]]
+        if not fixed and rest:
+            out["alt"] = show(max(rest, key=lambda g: g["started"]))
+        return out
 
     def build(self, event, _key, aliases):
         teams = self._teams()

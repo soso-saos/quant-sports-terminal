@@ -49,7 +49,8 @@ export interface Side {
   /** Football : niveau sur la saison, adversaires pris en compte (1 = moyenne du championnat) */
   rating?: { att: number; def: number }
   /** NHL */
-  goalie?: { name: string; svPct: number; confirmed: boolean }
+  /** `alt` : la doublure, tant que le titulaire n'est pas confirmé */
+  goalie?: { name: string; svPct: number; confirmed: boolean; alt?: { name: string; svPct: number } }
   pp?: number
   pk?: number
   /** Tennis : % victoires sur la surface moins % victoires global */
@@ -115,7 +116,11 @@ export interface Pick {
   ev: number
   confidence: number
   parts: { prob: number; reliability: number; agreement: number; penalty: number }
+  /** Probabilité la plus basse selon le gardien aligné (NHL) ; égale à `p` ailleurs */
+  pLow: number
   suspect: boolean
+  /** Pourquoi le pari est « à vérifier » */
+  doubt?: 'market' | 'goalie'
   /** Cote saisie à la main */
   mine?: boolean
   player?: string
